@@ -98,8 +98,8 @@ def test_usage_is_split_by_client_and_shows_gaps(wiki):
     assert tiles(p)["searches"]["note"].startswith("2 found nothing")
     top = section(p, "Most used pages")["table"]["rows"]
     assert top[0][0]["text"] == "topics/printer" or top[0][0]["text"] == "topics/backups"
-    sections = section(p, "Most read sections")["table"]["rows"]
-    assert sections[0][1] == "Setup"
+    sections = section(p, "Page reads")["bars"]
+    assert sections[0]["label"].endswith("› Setup")
     look = [i["title"] for i in section(p, "Worth a look")["items"]]
     assert any("toner order" in x and "2x" in x for x in look)                        # the gap, with its count
     assert any("topics/printer: read 2 times but draft" in x for x in look)           # relied on, not verified
@@ -204,4 +204,20 @@ def test_a_read_through_an_alias_is_logged_with_its_page_and_old_records_without
     with open(wiki / "logs/usage.jsonl", "a") as f:                              # a record from before the fix: no page at all
         f.write('{"ts": "2099-01-01 00:00", "ip": "127.0.0.1", "ua": "claude-code/2", "tool": "read_page", "outcome": "ok", "chars": 5}\n')
     stats.build(30)                                                                # used to raise KeyError: 'page'
+    assert usage.current(30)["pages_read"] >= 1
+
+
+def test_page_reads_tell_outlines_and_section_misses_apart(wiki):
+    from just_wiki import mcp_server, usage
+    long_page = mcp_server.OUTLINE + " (12,000 characters), so here are its sections"
+    assert mcp_server.usage_record("read_page", {"page": "topics/printer"}, "(status: verified) " + long_page, "i", "u")["outcome"] == "outline"
+    assert mcp_server.usage_record("read_page", {"page": "topics/printer"}, "# Printer " + long_page[:4], "i", "u")["outcome"] == "ok"
+    with open(wiki / "logs/usage.jsonl", "a") as f:
+        for rec in (mcp_server.usage_record("read_page", {"page": "topics/printer"}, "(s) " + long_page, "i", "u"),
+                    mcp_server.usage_record("read_page", {"page": "topics/printer", "section": "Toner"}, "No section or paragraph", "i", "u")):
+            f.write(json.dumps(rec) + "\n")
+    sec = section(stats.build(30), "Page reads")
+    tiles = {t["label"]: t["value"] for t in sec["stats"]}
+    assert tiles["outline"] == "1" and tiles["section missed"] == "1"
+    assert sec["table"]["rows"][0][2] == "Toner"
     assert usage.current(30)["pages_read"] >= 1

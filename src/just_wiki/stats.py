@@ -189,6 +189,32 @@ def link(text, page):
     return {"text": text, "href": "/" + page} if page else text
 
 
+def read_quality(recs, pages, sec_read):
+    """How read_page answered: the whole page, an outline of a long page, one section, or a miss; and which sections missed."""
+    rp = [r for r in recs if r["tool"] == "read_page"]
+    whole = [r for r in rp if not r.get("section")]
+    secs = [r for r in rp if r.get("section")]
+    n = lambda rs, o: sum(1 for r in rs if r.get("outcome") == o)  # noqa: E731
+    sec_miss = [r for r in secs if r.get("outcome") == "miss"]
+    stats = [tile("whole page", n(whole, "ok"), f"of {len(rp)} reads"),
+             tile("outline", n(whole, "outline"), "a long page: its sections and the first one"),
+             tile("clipped", n(rp, "clipped"), "cut at the size limit", "warn" if n(rp, "clipped") else ""),
+             tile("section found", len(secs) - len(sec_miss), f"of {len(secs)} section reads"),
+             tile("section missed", len(sec_miss), "no heading or paragraph matched", "warn" if sec_miss else ""),
+             tile("no such page", n(whole, "miss"), "a wrong page id", "warn" if n(whole, "miss") else "")]
+    out = {"heading": "Page reads", "stats": stats,
+           "text": "What read_page gave back. A page longer than [mcp] outline_over gets an outline; clipped and missed "
+                   "reads are the ones to fix (split the page, or add the heading agents ask for)."}
+    if sec_read:
+        out["bars_title"] = "Most read sections"
+        out["bars"] = [{"label": f"{p} › {s}"[:60], "value": c} for (p, s), c in sec_read.most_common(8)]
+    if sec_miss:
+        out["table"] = {"columns": ["When", "Page", "Section asked for"], "rows": [
+            [r["ts"][5:], link(r.get("page", ""), r.get("page", "")) if r.get("page") in pages else r.get("page", ""), r["section"]]
+            for r in sorted(sec_miss, key=lambda r: r["ts"], reverse=True)[:12]]}
+    return out
+
+
 def build(days=30):
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M") if days else ""
     names = {**w.cfg()["usage"]["names"]}
@@ -206,7 +232,7 @@ def build(days=30):
         if r["tool"] == "search" and r.get("outcome") == "miss":
             by_client[client_name(r, names)]["_miss"] += 1
     searches = [r for r in recs if r["tool"] in ("search", "search_text")]
-    reads = [r for r in recs if r["tool"] == "read_page" and r.get("outcome") in ("ok", "clipped")]
+    reads = [r for r in recs if r["tool"] == "read_page" and r.get("outcome") in ("ok", "clipped", "outline")]
     misses = [r for r in recs if r["tool"] == "search" and r.get("outcome") == "miss"]
     read_count = collections.Counter(r["page"] for r in reads if r.get("page"))
     found_count = collections.Counter(p for r in searches for p in r.get("hits", []))
@@ -304,9 +330,7 @@ def build(days=30):
     sections.append({"heading": "Most used pages", "table": {
         "columns": ["Page", "Found by search", "Read", "Notes merged in", "Status", "Updated"], "rows": prow} if prow else None,
         "text": "" if prow else "No page reads or searches in this period."})
-    if sec_read:
-        sections.append({"heading": "Most read sections", "table": {"columns": ["Page", "Section", "Reads"], "rows": [
-            [link(p, p) if p in pages else p, s, str(c)] for (p, s), c in sec_read.most_common(10)]}})
+    sections.append(read_quality(recs, pages, sec_read))
 
     # ---- by folder
     frow = []

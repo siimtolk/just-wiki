@@ -183,6 +183,35 @@ def test_ignore_silences_a_finding(mem, monkeypatch, capsys):
     assert memory.main(["ignore", "nope"]) == 1 and memory.main(["ignore"]) == 2
 
 
+def test_web_shows_findings_on_open_and_memory_and_ignores_them(mem, monkeypatch):
+    from test_edit import Client
+    llm_on(mem, monkeypatch)
+    (mem / "notes/n.md").write_text("The example service web view listens somewhere and the unit starts it with files.\n")
+    fid = next(f["id"] for f in audit.run(out=lambda x: None) if f["where"] == "other n.md")
+    assert f"id='mem-{fid}'" in web.open_view(web.load(), {}, "tok") and web.open_counts()[0] >= 1   # waits for the owner
+    assert "It is right: ignore" in web.memory_view("tok")
+    c = Client(mem / "wiki")
+    try:
+        tok = web.form_token("pw")
+        r = c.req("/_memory/ignore", {"t": tok, "id": fid, "why": "it is right", "back": "/_open"})
+        assert r[0] == 303 and r[2]["Location"].startswith("/_open?m=ignored")
+        assert fid in state.read_json(state.ignore_file(), {}) and "it is right" in state.read_json(state.ignore_file(), {})[fid]["why"]
+        assert f"id='mem-{fid}'" not in web.open_view(web.load(), {}, "tok")
+        html = c.req("/_memory")[1]
+        assert "Ignored <span class='count'>1" in html and "report again" in html
+        assert c.req("/_memory/unignore", {"t": tok, "id": fid})[0] == 303
+        assert any(f["id"] == fid for f in state.read_json(state.audit_file(), {})["findings"])     # back at once, no new model call
+        assert c.req("/_memory/ignore", {"t": "bad", "id": fid})[0] == 403
+        assert "Not saved" in urllib_unquote(c.req("/_memory/ignore", {"t": tok, "id": "nope"})[2]["Location"])
+    finally:
+        c.close()
+
+
+def urllib_unquote(s):
+    from urllib.parse import unquote
+    return unquote(s)
+
+
 def test_no_llm_means_the_audit_asks_nothing(mem):
     assert audit.run(out=lambda x: None) == []
 
@@ -194,11 +223,12 @@ def test_lint_report_and_the_memory_tab(mem):
     assert any("memory drift" in x for x in warnings)
     p = report.build()
     heads = [s["heading"] for s in p["sections"]]
-    assert heads[:2] == ["Overview", "Patterns being matched"] and "Memories and their wiki links" in heads
-    assert "holds a fact now" in json.dumps(p)
+    assert heads[0] == "Overview" and any(h.startswith("Memories (") for h in heads) and heads[-1] == "Patterns the scan looks for"
+    assert "holds a setup fact" in json.dumps(p) and "not checked yet" in json.dumps(p)          # no LLM: nothing judged
     assert "memory" in "".join(t for _, t in web.all_tabs()).lower()
-    html = web.memory_view()                                   # what the /_memory route serves
-    assert "<h1>Agent memory</h1>" in html and "holds a fact now" in html
+    html = web.memory_view("tok")                              # what the /_memory route serves
+    assert "<h1>Agent memory</h1>" in html and "Needs a look <span class='count'>3" in html and "setup fact" in html
+    assert html.count("<h1>") == 1 and "Starts with" in html
     assert "memory drift: 3 file(s)" in report.line()
 
 

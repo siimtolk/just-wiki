@@ -56,6 +56,7 @@ ul.plain{list-style:none;padding:0}ul.plain li{margin:3px 0}
 .diff .hunk{color:var(--link)}.diff .file{font-weight:650;display:block;margin-top:1em}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:12px 0}
 .card.bad{border-color:var(--bad)}
+.why summary{cursor:pointer}.why pre{font-size:12px;white-space:pre-wrap;max-width:60ch;max-height:16em;overflow:auto;margin:4px 0 0}
 .notice{background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:10px 14px;margin:12px 0}
 .notice,.notice.ok,.notice.bad,.notice.warn{color:var(--text)}.notice.ok{border-left-color:var(--ok)}.notice.bad{border-left-color:var(--bad)}.notice.warn{border-left-color:var(--warn)}
 details.note{border:1px solid var(--line);border-radius:10px;padding:7px 14px;margin:6px 0;background:var(--card)}details.note summary{cursor:pointer}

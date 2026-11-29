@@ -224,6 +224,9 @@ def search_text(query: str, max_tokens: int = 0, include_inbox: bool = True) -> 
     return "\n".join(out)
 
 
+OUTLINE = "This page is long"     # marks an outline answer in the usage log
+
+
 def read_page(page: str = "", section: str = "", id: str = "", page_id: str = "", name: str = "") -> str:
     """Read one page by id, e.g. 'topics/reading-plan' (folder/name, as in the index). Give it as `page`. Optional
     section: a heading's text, to read only that part. (`id`, `page_id` and `name` are accepted as the same thing:
@@ -241,7 +244,7 @@ def read_page(page: str = "", section: str = "", id: str = "", page_id: str = ""
         parts = sections(body)
         if len(parts) > 1:
             lines = [f"{h or '(intro)'} — {len(t):,} chars" for h, t in parts]
-            return (f"(status: {meta.get('status')}, updated: {meta.get('updated')}) This page is long "
+            return (f"(status: {meta.get('status')}, updated: {meta.get('updated')}) {OUTLINE} "
                     f"({len(text):,} characters), so here are its sections and the first one. Read another with "
                     f"read_page(page={page!r}, section='<heading>'), or find the right one with search_text.\n\n"
                     "Sections:\n- " + "\n- ".join(lines) + "\n\n" + parts[0][1][:over // 2])
@@ -311,7 +314,7 @@ def usage_record(tool, kwargs, out, ip, ua):
     """One line of logs/usage.jsonl. read_page takes its page as page, id, page_id or name: it is logged as `page` whichever
     was used, so the statistics never miss a read."""
     outcome = ("rejected" if out.startswith("REJECTED") else "miss" if out.startswith(("No ", "Empty"))
-               else "clipped" if "[CLIPPED:" in out else "ok")
+               else "clipped" if "[CLIPPED:" in out else "outline" if tool == "read_page" and OUTLINE in out[:300] else "ok")
     rec = {"ts": w.now(), "ip": ip, "ua": ua, "tool": tool, "outcome": outcome, "chars": len(out),
            **{k: v for k, v in kwargs.items() if k in LOGGED_ARGS and v not in ("", None)}}
     if tool == "read_page" and not rec.get("page"):

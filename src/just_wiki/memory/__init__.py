@@ -23,6 +23,7 @@ memory: findings go to lint, the Memory tab and the morning line. Off unless [me
   just-wiki memory audit                memory vs. wiki: contradicts or stale (needs an LLM)
   just-wiki memory nightly              the audit (the nightly run calls this; lint does the scan)
   just-wiki memory ignore ID [why]      stop reporting an audit finding until its entry changes
+  just-wiki memory unignore ID          report an ignored finding again
   just-wiki memory report [--json]      the Memory tab as text or JSON
   just-wiki memory line                 one line for a morning report
   just-wiki memory status               settings, sources, counts
@@ -82,6 +83,11 @@ def main(args):
             print("usage: just-wiki memory ignore ID [why]", file=sys.stderr)
             return 2
         return audit.ignore(rest[0], " ".join(rest[1:]))
+    if cmd == "unignore":
+        if not rest:
+            print("usage: just-wiki memory unignore ID", file=sys.stderr)
+            return 2
+        return audit.unignore(rest[0])
     if cmd == "report":
         print(json.dumps(report.build(), ensure_ascii=False) if "--json" in rest else report.text())
         return 0

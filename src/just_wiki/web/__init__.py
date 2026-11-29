@@ -297,8 +297,10 @@ def schedule_rows():
             continue
         svc = t.get("activates") or t["unit"].replace(".timer", ".service")
         props = subprocess.run(["systemctl", "--user", "show", svc, "-p", "Description,Result,ActiveState,"
-                                "ExecMainStatus"], capture_output=True, text=True).stdout
+                                "ExecMainStatus,FragmentPath"], capture_output=True, text=True).stdout
         p = dict(line.split("=", 1) for line in props.splitlines() if "=" in line)
+        if p.get("FragmentPath", "").startswith("/usr/"):     # the OS's own user timers (tmpfiles, boot), not this setup's jobs
+            continue
         enabled = subprocess.run(["systemctl", "--user", "is-active", t["unit"]], capture_output=True,
                                  text=True).stdout.strip()
         rows.append({"unit": t["unit"], "activates": svc, "next": t.get("next") or 0, "last": t.get("last") or 0,
@@ -306,6 +308,17 @@ def schedule_rows():
                      "status": p.get("ExecMainStatus", ""), "active": p.get("ActiveState", ""), "timer": enabled})
     rows.sort(key=lambda r: (r["next"] == 0, r["next"]))
     return rows
+
+
+def journal_tail(unit, n=8):
+    """The last lines a failed job wrote (systemd only), for the Schedule tab."""
+    if not shutil.which("journalctl"):
+        return ""
+    try:
+        return subprocess.run(["journalctl", "--user", "-u", unit, "-n", str(n), "--no-pager", "-o", "short-iso"],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def schedule_view():
@@ -319,9 +332,13 @@ def schedule_view():
             n = {}
         acts = ", ".join(f"{v} {k}" for k, v in n.get("acts", {}).items()) or "no steward actions"
         push = "ok" if n.get("pushed") else "off" if n.get("pushed") is None else "FAILED"
-        out.append(f"<div class='card'><b>Last nightly run</b> {e(n.get('date', '?'))}: {e(acts)}; "
-                   f"{e(n.get('lint', ''))}; push {push}"
-                   + "".join(f"<div class='bad'>{e(p)}</div>" for p in n.get("problems", [])) + "</div>")
+        rc = n.get("steward_rc")
+        waiting = ", ".join(f"{v} {k}" for k, v in (n.get("waiting") or {}).items() if v)
+        bad = [*n.get("problems", [])] + ([f"the steward exited with {rc}"] if rc not in (0, None) else []) + \
+            (["the push failed: the wiki's commits are only local (git -C <wiki> push to see why)"] if push == "FAILED" else [])
+        out.append(f"<div class='card{' bad' if bad else ''}'><b>Last nightly run</b> {e(n.get('date', '?'))}: "
+                   f"{e(waiting + ' waiting; ' if waiting else '')}{e(acts)}; {e(n.get('lint', ''))}; push {push}"
+                   + "".join(f"<div class='bad'>{e(p)}</div>" for p in bad) + "</div>")
     if not rows:
         return "\n".join(out + ["<p>No timers found (configure [schedule] command in wiki.toml).</p>"])
     body = []
@@ -330,10 +347,16 @@ def schedule_view():
         state = ("running" if r.get("active") == "activating" else "paused" if r.get("timer") == "inactive"
                  else "ok" if ok else "failed")
         cls = {"ok": "ok", "failed": "bad", "paused": "warn", "running": "warn"}[state]
+        why = ""
+        if state == "failed":
+            tail = journal_tail(r["activates"]) if not w.cfg()["schedule"]["command"] else ""
+            code = f"exit {r.get('status')}" if r.get("status") not in ("0", "", None) else str(r.get("result", ""))
+            why = (f"<details class='why'><summary class='id'>{e(code)}: last lines</summary><pre>{e(tail[-2500:])}</pre></details>"
+                   if tail else f"<div class='id'>{e(code)}</div>")
         body.append(f"<tr><td><b>{e(r['activates'].removesuffix('.service'))}</b><div class='id'>"
                     f"{e(r.get('description', ''))}</div></td><td class='nowrap'>{fmt_us(r['next'])}<div class='id'>"
                     f"{rel(r['next'])}</div></td><td class='nowrap'>{fmt_us(r['last'])}<div class='id'>{rel(r['last'])}"
-                    f"</div></td><td><span class='tag {cls}'>{state}</span></td></tr>")
+                    f"</div></td><td><span class='tag {cls}'>{state}</span>{why}</td></tr>")
     out.append("<div class='tablewrap'><table class='list'><thead><tr><th>Job</th><th>Next</th><th>Last</th><th>State</th></tr></thead><tbody>"
                + "".join(body) + "</tbody></table></div>")
     return "\n".join(out)
@@ -385,7 +408,7 @@ def ago(d):
 def open_counts():
     """(waiting for the owner, waiting for the steward) for the tab badge."""
     rows, ans = questions.rows(), questions.answers()
-    mine = sum(1 for q in rows if q["kind"] == "mine" and q["id"] not in ans)
+    mine = sum(1 for q in rows if q["kind"] == "mine" and q["id"] not in ans) + len(memory_findings())
     stew = sum(1 for q in rows if q["id"] in ans or questions.needs_steward(q))
     return mine, stew
 
@@ -513,10 +536,12 @@ def open_view(pages, query, tok, flash=""):
                "them out and edits status.md. Agent-owned questions and due reminders the steward settles by itself.</p>")
     head = {"you": "Waiting for you", "steward": "The steward settles these on its next run",
             "later": "Later: reminders not due yet, questions the steward checked this week"}
+    mem = memory_findings()
     for k in ("you", "steward", "later"):
         if groups[k] or k == "you":
-            out.append(f"<h2>{head[k]} <span class='count'>{len(groups[k])}</span></h2>")
-            out.append("".join(question_card(q, ans, pages, tok) for q in groups[k])
+            extra = "".join(memory_card(f, tok, "/_open") for f in mem) if k == "you" else ""
+            out.append(f"<h2>{head[k]} <span class='count'>{len(groups[k]) + (len(mem) if k == 'you' else 0)}</span></h2>")
+            out.append("".join(question_card(q, ans, pages, tok) for q in groups[k]) + extra
                        or "<p class='id'>Nothing waits for you. 🎉</p>")
     out.append(gaps_section(tok))
     if groups["answered"]:
@@ -541,23 +566,32 @@ def open_view(pages, query, tok, flash=""):
                 if tix else "<p class='id'>No open tickets.</p>")
         except (RuntimeError, OSError) as err:
             out.append(f"<h2>Tickets</h2><p class='bad'>unavailable: {e(str(err))}</p>")
-    notes = w.inbox_notes()
-    out.append(f"<h2>Inbox <span class='count'>{len(notes)}</span> <span class='id'>notes waiting for the steward"
-               "</span></h2>")
+    n = len(w.inbox_notes())
+    out.append(f"<p class='id'>{n} inbox note(s) wait for the steward: <a href='/_steward#inbox'>Steward tab</a>.</p>")
+    return "\n".join(out)
+
+
+def inbox_html(pages):
+    """The inbox notes, newest first, each folded to its title."""
     cards = []
-    for n in reversed(notes):
+    for n in reversed(w.inbox_notes()):
         meta, body = w.split(n.read_text(encoding="utf-8"))
         qa = f" · answers q-{e(str(meta['answers']))}" if meta.get("answers") else ""
         cards.append(f"<details class='note'><summary><span class='tag'>{e(str(meta.get('kind', '?')))}</span> "
                      f"{e(str(meta.get('title', n.stem)))} <span class='id'>{e(str(meta.get('agent', '?')))} · "
                      f"{e(str(meta.get('created', '')))}{' · → ' + e(str(meta['topic'])) if meta.get('topic') else ''}"
                      f"{qa}</span></summary>{render(body, pages)}</details>")
-    out.append("".join(cards) or "<p class='id'>Empty.</p>")
+    return "".join(cards)
+
+
+def lint_html():
     errors, warnings = lint.check(fix=False)
-    out.append(f"<h2>Lint <span class='count'>{len(errors)} / {len(warnings)}</span> <span class='id'>errors / "
-               "warnings</span></h2><ul class='plain'>" + "".join(f"<li class='bad'>{e(x)}</li>" for x in errors)
-               + "".join(f"<li>{e(x)}</li>" for x in warnings if "inbox note" not in x) + "</ul>")
-    return "\n".join(out)
+    warnings = [x for x in warnings if "inbox note" not in x]
+    if not errors and not warnings:
+        return "<h2>Lint</h2><p class='id'>Clean.</p>"
+    return (f"<h2>Lint <span class='count'>{len(errors)} / {len(warnings)}</span> <span class='id'>errors / warnings; the "
+            "steward fixes what it can on its next run</span></h2><ul class='plain'>"
+            + "".join(f"<li class='bad'>{e(x)}</li>" for x in errors) + "".join(f"<li>{e(x)}</li>" for x in warnings) + "</ul>")
 
 
 def answer(i, form, agent):
@@ -599,7 +633,7 @@ def plan_items(pages):
         meta, _ = w.split(n.read_text(encoding="utf-8"))
         scope = "questions" if meta.get("answers") else "notes"
         items[scope].append((f"{meta.get('kind', '?')}: {meta.get('title', n.stem)} ({meta.get('agent', '?')})",
-                             f"/_open#q-{meta['answers']}" if meta.get("answers") else "/_open"))
+                             f"/_open#q-{meta['answers']}" if meta.get("answers") else "/_steward#inbox"))
     for q in questions.rows():
         if questions.needs_steward(q):
             items["questions"].append((f"{'due reminder' if q['kind'] == 'reminder' else 'agent question'} q-{q['id']}: "
@@ -609,7 +643,7 @@ def plan_items(pages):
         items["stale"].append((f"stale page {title(pid, pages)}", url(pid)))
     from .. import stats, verify
     for g in stats.open_gaps():
-        items["gaps"].append((f"searched {g['count']}x, found nothing: {g['query']}", "/_stats"))
+        items["gaps"].append((f"searched {g['count']}x, found nothing: {g['query']}", "/_open#gaps"))
     if verify.settings()["enabled"]:
         for pid, ent in sorted(verify.reconcile().items(), key=lambda x: x[1]["since"]):
             items["unchecked"].append((f"unchecked since {ent['since']}: {title(pid, pages)} "
@@ -664,11 +698,13 @@ def steward_view(pw, flash=""):
                "<p class='id' style='margin-bottom:0'>A run uses Claude (or the model set in wiki.toml) and commits what it changes.</p></section>")
     for k in steward.SCOPES:
         if items[k]:
-            out.append(f"<div class='secthead'><h2>{names[k]} <span class='count'>{len(items[k])}</span></h2>"
+            anchor = " id='inbox'" if k == "notes" else ""
+            listing = (inbox_html(pages) if k == "notes" else "<ul class='plain'>" + "".join(
+                f"<li><a href='{e(link)}'>{e(label)}</a></li>" for label, link in items[k]) + "</ul>")
+            out.append(f"<div class='secthead'><h2{anchor}>{names[k]} <span class='count'>{len(items[k])}</span></h2>"
                        f"<form method='post' action='/_steward/run' class='inline'><input type='hidden' name='t' "
                        f"value='{form_token(pw)}'><input type='hidden' name='only' value='{k}'>"
-                       f"<button class='alt sm'>Run only this</button></form></div><ul class='plain'>" + "".join(
-                           f"<li><a href='{e(link)}'>{e(label)}</a></li>" for label, link in items[k]) + "</ul>")
+                       f"<button class='alt sm'>Run only this</button></form></div>" + listing)
     if not any(items.values()):
         out.append("<p class='id'>Nothing waits for the steward.</p>")
     logs = sorted((p for p in (w.ROOT / "logs").glob("steward-*.json") if p.name != "steward-run.json"),
@@ -686,11 +722,12 @@ def steward_view(pw, flash=""):
         err = last.with_suffix(".err")
         if err.exists() and err.read_text().strip():
             out.append(f"<details><summary>stderr</summary><pre>{e(err.read_text()[-4000:])}</pre></details>")
+    out.append(lint_html())
     acts = [line for line in (w.LOG.read_text(encoding="utf-8").splitlines() if w.LOG.exists() else [])
             if "] steward | " in line][-25:]
     if acts:
-        out.append("<h2>Recent steward actions</h2><ul class='plain'>" + "".join(
-            f"<li>{wikilinks_html(a[2:], pages)}</li>" for a in reversed(acts)) + "</ul>")
+        out.append("<details class='fold'><summary><h2>Recent steward actions</h2></summary><ul class='plain'>" + "".join(
+            f"<li>{wikilinks_html(a[2:], pages)}</li>" for a in reversed(acts)) + "</ul></details>")
     return "\n".join(out)
 
 
@@ -999,10 +1036,62 @@ def stats_view(q):
     return nav + panel_html(stats.build(days))
 
 
-def memory_view():
-    """The built-in Memory tab ([memory] enabled): see just_wiki/memory/report.py."""
+def memory_findings():
+    """The memory audit's current findings ([] when [memory] is off)."""
+    if not w.cfg()["memory"].get("enabled"):
+        return []
+    from ..memory import state
+    return state.read_json(state.audit_file(), {}).get("findings", [])
+
+
+def memory_card(f, tok, back):
+    """One audit finding with what the wiki says and the Ignore button. Fixing is editing the memory file: never done here."""
+    pages = "".join(f" <a href='{url(p)}'>{e(p)}</a>" for p in f.get("pages", []))
+    return (f"<div class='q mine' id='mem-{e(f['id'])}'><div class='qhead'><span class='tag bad'>memory {e(f['verdict'])}</span> "
+            f"<b>{e(f['where'])}</b> <span class='id'>{e(f['id'])}</span></div>"
+            f"<div class='qsum'><div><span class='lbl'>Entry</span> {e(f.get('entry', ''))}</div>"
+            f"<div><span class='lbl'>Why</span> {e(f['reason'])}</div>"
+            + (f"<div><span class='lbl'>Wiki</span>{pages}</div>" if pages else "") + "</div>"
+            "<details class='actions'><summary>Fix or ignore…</summary>"
+            "<p class='id'>To fix it, edit the memory so it agrees with the wiki (or points to the page): the finding goes "
+            "away at the next audit. If the memory is right, ignore the finding; it comes back only when the entry changes.</p>"
+            f"<form method='post' action='/_memory/ignore' class='row'><input type='hidden' name='t' value='{tok}'>"
+            f"<input type='hidden' name='id' value='{e(f['id'])}'><input type='hidden' name='back' value='{e(back)}'>"
+            "<input name='why' placeholder='Why it is right (optional)'><button class='alt'>It is right: ignore</button></form>"
+            "</details></div>")
+
+
+def memory_view(tok="", flash=""):
+    """The built-in Memory tab ([memory] enabled): see just_wiki/memory/report.py. Findings get buttons here."""
     from ..memory import report
-    return panel_html(report.build())
+    data = report.build()
+    head = [s for s in data["sections"] if not s.get("key")]
+    out = [panel_html({**data, "sections": head[:1]})]
+    if flash:
+        out.insert(1, notice(flash))
+    cards = "".join(memory_card(f, tok, "/_memory") for f in data["findings"])
+    hits = "".join(f"<div class='q'><div class='qhead'><span class='tag warn'>setup fact</span> <b>{e(h['where'])}</b> "
+                   f"<span class='id'>{e(', '.join(h['tokens'][:4]))}</span></div><div class='qtext'><code>{e(h['line'][:200])}"
+                   "</code></div></div>" for h in data["hits"])
+    n = len(data["findings"]) + len(data["hits"])
+    out.append(f"<section class='panel'><h2>Needs a look <span class='count'>{n}</span></h2>"
+               + (cards + hits if n else "<p class='id'>No memory contradicts the wiki or holds a setup fact.</p>")
+               + ("<p class='id'>A setup fact goes away when the memory names the wiki page instead of the value.</p>" if hits else "")
+               + "</section>")
+    if data["ignored"]:
+        rows = "".join(
+            f"<tr><td class='nowrap'>{e(k)}</td><td>{e(str(v.get('where', '')))}</td><td>{e(str(v.get('verdict', '')))}</td>"
+            f"<td>{e(str(v.get('why', '')) or '—')}</td><td class='nowrap'>{e(str(v.get('at', ''))[:10])}</td><td>"
+            f"<form method='post' action='/_memory/unignore' class='inline'><input type='hidden' name='t' value='{tok}'>"
+            f"<input type='hidden' name='id' value='{e(k)}'><button class='link'>report again</button></form></td></tr>"
+            for k, v in data["ignored"].items())
+        out.append(f"<section class='panel'><details class='fold'><summary><h2>Ignored <span class='count'>{len(data['ignored'])}"
+                   "</span></h2></summary><div class='tablewrap'><table class='list'><thead><tr><th>Id</th><th>Memory</th>"
+                   f"<th>Verdict</th><th>Why</th><th>When</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>"
+                   "</details></section>")
+    rest = panel_html({"sections": head[1:]})
+    out.append(rest[rest.index("</h1>") + 5:])
+    return "\n".join(out)
 
 
 def panel_view(slug):
@@ -1104,7 +1193,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/_stats":
                 return self.reply(200, shell("/_stats", "", "Stats", stats_view(q), pages))
             if path == "/_memory" and w.cfg()["memory"].get("enabled"):
-                return self.reply(200, shell("/_memory", "", "Memory", memory_view(), pages))
+                return self.reply(200, shell("/_memory", "", "Memory", memory_view(tok, q.get("m", [""])[0]), pages))
             if path.startswith("/_p/"):
                 body = panel_view(path[4:].strip("/"))
                 if body is not None:
@@ -1191,6 +1280,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 ok, msg = edit.remove_folder(one("folder"), user, one("action") or "empty", one("target"))
             return self.redirect("/_schema?m=" + quote(msg if ok else "Not saved: " + msg))
+        if path in ("/_memory/ignore", "/_memory/unignore") and w.cfg()["memory"].get("enabled"):
+            from ..memory import audit
+            said = []
+            eid = one("id").strip()
+            if path.endswith("unignore"):
+                rc = audit.unignore(eid, out=said.append)
+            else:
+                rc = audit.ignore(eid, f"{one('why').strip()} ({web_user()}, web UI)".strip(), out=said.append)
+            msg = ("Not saved: " if rc else "") + " ".join(said)
+            back = one("back") if one("back") in ("/_open", "/_memory") else "/_memory"
+            return self.redirect(back + "?m=" + quote(msg))
         m = re.fullmatch(r"/_q/([0-9a-f]{6})", path)
         if m:
             agent = re.sub(r"[^a-z0-9-]", "", (w.cfg()["wiki"]["owner"] or w.cfg()["web"]["user"]).lower()) or "web"

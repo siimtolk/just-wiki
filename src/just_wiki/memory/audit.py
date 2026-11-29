@@ -69,14 +69,15 @@ def due(verdict, today, days):
         return True
 
 
-def run(out=print):
+def run(out=print, ask=True):
+    """Judge the memories; ask=False only rebuilds the findings from the kept verdicts (no model calls)."""
     state.reset()
     pages = {pid: t for pid, t in state.page_texts().items() if not pid.startswith("inbox")}
     old = state.read_json(state.verdicts_file(), {})
     ignored = state.read_json(state.ignore_file(), {})
     days = int(state.cfg().get("recheck_days") or 14)
     today = date.today()
-    c = scan.llm_config()
+    c = scan.llm_config() if ask else None
     llm = None
     if c:
         from ..pipeline import LLM
@@ -110,7 +111,9 @@ def run(out=print):
                 findings.append({"id": eid, "where": where, "verdict": v["verdict"], "reason": v["reason"],
                                  "pages": v.get("pages", []), "entry": u.text[:200]})
     state.write_json(state.verdicts_file(), verdicts)
-    state.write_json(state.audit_file(), {"at": w.now(), "asked": calls, "findings": findings})
+    prev = state.read_json(state.audit_file(), {})
+    state.write_json(state.audit_file(), {"at": w.now() if ask else prev.get("at", w.now()),
+                                          "asked": calls if ask else prev.get("asked", 0), "findings": findings})
     for f in findings:
         out(f"{f['id']} {f['verdict']}: {f['where']} — {f['reason']}")
     out(f"memory audit: {calls} asked, {len(findings)} findings")
@@ -130,4 +133,17 @@ def ignore(eid, why="", out=print):
     data["findings"] = [f for f in data["findings"] if f["id"] != eid]
     state.write_json(state.audit_file(), data)
     out(f"ignored {eid} ({found['where']})")
+    return 0
+
+
+def unignore(eid, out=print):
+    """Report an ignored finding again (now, from its kept verdict)."""
+    ign = state.read_json(state.ignore_file(), {})
+    if eid not in ign:
+        out(f"{eid!r} is not ignored")
+        return 1
+    del ign[eid]
+    state.write_json(state.ignore_file(), ign)
+    run(out=lambda *_: None, ask=False)
+    out(f"{eid} is reported again")
     return 0

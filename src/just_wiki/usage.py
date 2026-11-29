@@ -42,7 +42,8 @@ def records(days):
 def summary(recs, days, page_ids, names=None):
     """One dict with everything the report and --json print. page_ids is passed in so tests need no wiki."""
     names = {**BUILTIN_NAMES, **(names or {})}
-    reads = Counter(r["page"] for r in recs if r["tool"] == "read_page" and r["outcome"] in ("ok", "clipped") and r.get("page"))
+    reads = Counter(r["page"] for r in recs
+                    if r["tool"] == "read_page" and r["outcome"] in ("ok", "clipped", "outline") and r.get("page"))
     misses = [r["query"] for r in recs if r["tool"] == "search" and r["outcome"] == "miss"]
     notes = [r for r in recs if r["tool"] == "submit_note"]
     return {
