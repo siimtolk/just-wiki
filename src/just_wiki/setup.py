@@ -86,12 +86,12 @@ def managed_block(path, key, text):
 
 
 def add_memory_source(agent, kind, path):
-    """--memory: add a [[memory.sources]] (and a report-only [memory] section if there is none) to wiki.toml."""
+    """--memory: add a [[memory.sources]] (and a [memory] section if there is none) to wiki.toml."""
     toml = w.ROOT / "wiki.toml"
     text = toml.read_text(encoding="utf-8")
     if re.search(r"^\[memory\]", text, re.M) is None:
         text = (text.rstrip("\n") + "\n\n[memory]            # the agents' memory pointing at the wiki (just-wiki memory help)\n"
-                'enabled = true\nmode = "report"       # "fix" lets it rewrite, with backups\npresets = ["network"]\n')
+                'enabled = true\npresets = ["network"]\n')
     if not re.search(r'(?m)^path[ \t]*=[ \t]*"' + re.escape(str(path)) + '"', text):      # a commented example does not count
         text = text.rstrip("\n") + f'\n\n[[memory.sources]]\nagent = "{agent}"\nkind = "{kind}"\npath = "{path}"\n'
     toml.write_text(text, encoding="utf-8")
@@ -236,22 +236,6 @@ def units(install=False, prefix=None, at=None):
     for key, text in UNITS.items():
         name = f"{prefix}-{key}" + ("" if "." in key else ".service")
         files[name] = text.format(root=w.ROOT, exe=exe(), at=at, path=path)
-    mem = w.cfg()["memory"]
-    if mem.get("enabled") and mem.get("sources"):        # optional: sweep agents' memories on change and every N minutes
-        from .memory import sources as msrc
-        folders = sorted({str(f) for s in msrc.load(mem) for f in s.folders()})
-        svc = f"{prefix}-memory.service"
-        files[svc] = (f"[Unit]\nDescription=just-wiki: agents' memories vs. the wiki for {w.ROOT}\n[Service]\nType=oneshot\n"
-                      f"WorkingDirectory={w.ROOT}\nEnvironment=PATH={path}\nExecStartPre=/usr/bin/env sleep 3\n"
-                      f"ExecStart={exe()} --root {w.ROOT} memory run\n")
-        files[f"{prefix}-memory.timer"] = (f"[Unit]\nDescription=just-wiki memory sweep every {mem['interval_min']} min\n"
-                                           f"[Timer]\n"
-                                           f"OnCalendar=*:0/{int(mem['interval_min'])}\nPersistent=false\n[Install]\nWantedBy=timers.target\n")
-        if folders:
-            files[f"{prefix}-memory.path"] = ("[Unit]\nDescription=just-wiki: sweep when a memory folder changes\n[Path]\n"
-                                              + "".join(f"PathChanged={f}\n" for f in folders)
-                                              + f"TriggerLimitIntervalSec=60\nTriggerLimitBurst=5\nUnit={svc}\n"
-                                              "[Install]\nWantedBy=paths.target\n")
     if not install:
         for name, text in files.items():
             print(f"# ~/.config/systemd/user/{name}\n{text}")
@@ -262,7 +246,6 @@ def units(install=False, prefix=None, at=None):
         (d / name).write_text(text)
     subprocess.run(["systemctl", "--user", "daemon-reload"])
     print("installed: " + ", ".join(files) + f"\nstart: systemctl --user enable --now {prefix}-mcp {prefix}-web "
-          f"{prefix}-steward.timer"
-          + (f" {prefix}-memory.timer {prefix}-memory.path" if f"{prefix}-memory.timer" in files else ""))
+          f"{prefix}-steward.timer")
     print(json.dumps(sorted(files)))
     return 0

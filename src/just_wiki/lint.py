@@ -45,8 +45,8 @@ def memory_checks(warnings):
     if not w.cfg()["memory"].get("enabled"):
         return
     try:
-        from .memory import fix
-        warnings += fix.lint_lines()
+        from .memory import scan
+        warnings += scan.lint_lines()
     except Exception as e:  # noqa: BLE001 - a memory problem must not break the wiki's lint
         warnings.append(f"memory check failed: {e!r}")
 

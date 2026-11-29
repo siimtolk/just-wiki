@@ -1,20 +1,22 @@
 """Memory audit: does an agent's memory contradict or outlive what the wiki says? Report only.
 
-The fixes move copied values out of memory. They cannot see an entry that says "use X" after the wiki recorded a decision
-to use Y. This reads every memory document (a Hermes entry, a Claude memory file's body), finds the three wiki pages that
-share most of its words, and asks the LLM for a verdict: ok | contradicts | stale. (A rule that the wiki also states is
-fine: memory is meant to hold how to work, so "duplicate" is not a finding.) A document that still holds a value that left
-the wiki (memory-facts.json "retired") is a stale finding at once, from a code check. Nothing is rewritten: findings go
-to logs/memory-audit.json, the Memory tab and the report. Verdicts are cached by the text of the entry and its pages, so
-only changed entries are asked again; at most MAX_CALLS per run. Without an LLM only the retired-value check runs.
+The scan finds copied values. It cannot see an entry that says "use X" after the wiki recorded a decision to use Y. This
+reads every memory document (a Hermes entry, a Claude memory file's body), finds the three wiki pages that share most of
+its words, and asks the LLM for a verdict: ok | contradicts | stale. (A rule that the wiki also states is fine: memory is
+meant to hold how to work, so a duplicate is not a finding.)
+
+Verdicts are kept per entry (logs/memory-audit-verdicts.json, keyed by the entry's text) and asked again only when the
+entry changes or the verdict is older than [memory] recheck_days. Page edits do not re-ask, so a finding does not flip
+from night to night. Each finding has a short id (from the entry's text): `just-wiki memory ignore <id> [why]` stops it
+from being reported; when the entry changes it gets a new id and is judged again. At most MAX_CALLS model calls per run.
+Findings go to logs/memory-audit.json, the Memory tab and the morning line. Without an LLM nothing is asked.
 """
 import hashlib
-import json
 import re
+from datetime import date
 
 from .. import store as w
-from . import fix, state
-from .patterns import value_regex
+from . import scan, state
 
 MAX_CALLS = 40
 STOP = {"this", "that", "with", "from", "have", "when", "will", "your", "must", "into", "they", "then", "there",
@@ -38,6 +40,10 @@ def keywords(text):
     return set(re.findall(r"[^\W\d_]{5,}", text.lower())) - STOP
 
 
+def entry_id(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()[:8]
+
+
 def candidates(entry, pages, n=3):
     """[(score, page id, text)] of the wiki pages sharing most keywords with the entry (score >= 3)."""
     kw = keywords(entry)
@@ -46,6 +52,7 @@ def candidates(entry, pages, n=3):
 
 
 def parse(answer):
+    import json
     m = re.search(r"\{.*\}", answer, re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
@@ -55,54 +62,72 @@ def parse(answer):
     return (v, str(d.get("reason", ""))[:300]) if v in ("ok", "contradicts", "stale") else (None, answer[:120])
 
 
+def due(verdict, today, days):
+    try:
+        return (today - date.fromisoformat(verdict.get("at", ""))).days >= days
+    except ValueError:
+        return True
+
+
 def run(out=print):
     state.reset()
     pages = {pid: t for pid, t in state.page_texts().items() if not pid.startswith("inbox")}
-    cache_f = state.logs() / "memory-audit-cache.json"
-    cache = json.loads(cache_f.read_text()) if cache_f.exists() else {}
-    retired = state.retired_facts()
-    gone = value_regex(retired)
-    c = fix.llm_config()
+    old = state.read_json(state.verdicts_file(), {})
+    ignored = state.read_json(state.ignore_file(), {})
+    days = int(state.cfg().get("recheck_days") or 14)
+    today = date.today()
+    c = scan.llm_config()
     llm = None
     if c:
         from ..pipeline import LLM
         llm = LLM({**c, "max_tokens": 600})
-    findings, calls = [], 0
-    for s in fix.all_sources():
+    verdicts, findings, calls = {}, [], 0
+    for s in scan.all_sources():
         for u in s.documents():
-            hit = gone.search(u.text) if gone else None
-            if hit:
-                findings.append({"where": f"{u.agent} {u.label}", "verdict": "stale", "pages": [retired[hit.group(0)] or ""],
-                                 "reason": f"holds {hit.group(0)!r}, which is no longer anywhere in the wiki "
-                                           f"(was on {retired[hit.group(0)]})", "entry": u.text[:200]})
+            eid = entry_id(u.text)
+            where = f"{u.agent} {u.label}"
+            v = old.get(eid)
+            if (v is None or due(v, today, days)) and llm and calls < MAX_CALLS:
+                cands = candidates(u.text, pages)
+                if cands:
+                    calls += 1
+                    shown = "\n\n".join(f"[{pid}]\n{t[:1500]}" for _, pid, t in cands)
+                    try:
+                        verdict, reason = parse(llm.chat("You judge memory entries against the wiki.",
+                                                         PROMPT.format(entry=u.text[:1500], pages=shown), kind="memory"))
+                    except Exception as e:  # noqa: BLE001 - the model is down: keep the old verdicts, try tomorrow
+                        out(f"memory audit: the LLM is unavailable ({type(e).__name__}); stopping")
+                        llm = None
+                        verdict = None
+                    if verdict:
+                        v = {"verdict": verdict, "reason": reason, "pages": [p for _, p, _ in cands], "at": today.isoformat()}
+                else:
+                    v = {"verdict": "ok", "reason": "no wiki page covers it", "pages": [], "at": today.isoformat()}
+            if v is None:
                 continue
-            cands = candidates(u.text, pages)
-            if not cands or not llm:
-                continue
-            key = hashlib.sha256((u.text + "".join(t for _, _, t in cands)).encode()).hexdigest()
-            verdict = cache.get(key)
-            if verdict is None:
-                if calls >= MAX_CALLS:
-                    break
-                calls += 1
-                shown = "\n\n".join(f"[{pid}]\n{t[:1500]}" for _, pid, t in cands)
-                try:
-                    v, reason = parse(llm.chat("You judge memory entries against the wiki.",
-                                               PROMPT.format(entry=u.text[:1500], pages=shown), kind="memory"))
-                except Exception as e:  # noqa: BLE001 - the model is down: nothing to report, try tomorrow
-                    out(f"memory audit: the LLM is unavailable ({type(e).__name__}); stopping")
-                    llm = None
-                    continue
-                if v is None:
-                    continue
-                verdict = cache[key] = {"verdict": v, "reason": reason}
-            if verdict["verdict"] in ("contradicts", "stale"):
-                findings.append({"where": f"{u.agent} {u.label}", "verdict": verdict["verdict"], "reason": verdict["reason"],
-                                 "pages": [p for _, p, _ in cands], "entry": u.text[:200]})
-    state.audit_file().write_text(json.dumps({"at": w.now(), "asked": calls, "findings": findings}, indent=1,
-                                             ensure_ascii=False), encoding="utf-8")
-    cache_f.write_text(json.dumps(cache), encoding="utf-8")
+            verdicts[eid] = {**v, "where": where}            # entries that are gone drop out of the file
+            if v["verdict"] in ("contradicts", "stale") and eid not in ignored:
+                findings.append({"id": eid, "where": where, "verdict": v["verdict"], "reason": v["reason"],
+                                 "pages": v.get("pages", []), "entry": u.text[:200]})
+    state.write_json(state.verdicts_file(), verdicts)
+    state.write_json(state.audit_file(), {"at": w.now(), "asked": calls, "findings": findings})
     for f in findings:
-        out(f"{f['verdict']}: {f['where']} — {f['reason']}")
+        out(f"{f['id']} {f['verdict']}: {f['where']} — {f['reason']}")
     out(f"memory audit: {calls} asked, {len(findings)} findings")
     return findings
+
+
+def ignore(eid, why="", out=print):
+    """Stop reporting a finding (until its entry changes)."""
+    data = state.read_json(state.audit_file(), {})
+    found = next((f for f in data.get("findings", []) if f["id"] == eid), None)
+    if not found:
+        out(f"no current finding {eid!r} (just-wiki memory report lists them)")
+        return 1
+    ign = state.read_json(state.ignore_file(), {})
+    ign[eid] = {"where": found["where"], "verdict": found["verdict"], "why": why, "at": w.now()}
+    state.write_json(state.ignore_file(), ign)
+    data["findings"] = [f for f in data["findings"] if f["id"] != eid]
+    state.write_json(state.audit_file(), data)
+    out(f"ignored {eid} ({found['where']})")
+    return 0

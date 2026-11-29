@@ -26,8 +26,8 @@ _cfg = {"root": None, "data": None}
 
 WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 SECRET = re.compile(
-    r"(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_|xox[bp]-|AKIA[0-9A-Z]{16}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY|hf_[A-Za-z0-9]{30,}|refresh_token[\"' ]*[:=]"
+    r"((?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{30,}|github_pat_|xox[bp]-|AKIA[0-9A-Z]{16}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY|(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}|refresh_token[\"' ]*[:=]"
     r"|(api[_-]?key|token|password|secret)[\"' ]*[:=] *[\"']?[A-Za-z0-9_\-]{16,})",
     re.IGNORECASE)
 

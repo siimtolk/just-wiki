@@ -171,52 +171,46 @@ command = ["python3", "{root}/tools/my_report.py", "--json"]
 The command prints JSON that the UI draws as stat tiles, bars, tables and cards (format at the top of
 `src/just_wiki/web/__init__.py`). Everything is escaped; links are limited to site paths and http(s).
 
-## Keep agents' memory pointing at the wiki (optional)
+## Check agents' memory against the wiki (optional)
 
 Agents keep private memory (Claude Code's auto-memory, Hermes' `MEMORY.md`, notes in a folder). A setup fact copied there
 (an address, a path, a unit name) drifts away from the wiki and then beats it, because memory is loaded before the wiki is
-read. `just-wiki memory` finds such copies and, in `fix` mode, replaces each value with `(see wiki <page>)`. It is off
+read. `just-wiki memory` finds such copies by pattern and asks an LLM whether an entry contradicts the wiki or is stale.
+It only reports, never rewrites: swapping values for pointers in place broke the sentences around them. It is off
 unless `[memory]` is in `wiki.toml`:
 
 ```bash
-just-wiki connect claude-code --memory             # adds a report-only [memory] with a claude-code source
+just-wiki connect claude-code --memory             # adds [memory] with a claude-code source
 just-wiki connect hermes --dir=~/.hermes --memory  # and a hermes source (the memories/ folder)
-just-wiki memory scan                              # what holds a setup fact now (read-only)
-just-wiki memory fix                               # what a fix would change; --apply does it (backups first)
-just-wiki memory restore --yes                     # undo: the day's first copy of each file comes back
+just-wiki memory scan                              # what holds a setup fact now
+just-wiki memory audit                             # memory vs. wiki (needs an LLM)
+just-wiki memory ignore 1a2b3c4d "on purpose"      # silence one audit finding until its entry changes
 ```
 
 ```toml
 [memory]
 enabled = true
-mode = "report"                 # "report" warns (lint, the Memory tab); "fix" rewrites, with backups
 presets = ["network", "paths"]  # network (addresses, ports), paths (path_prefixes), chat-ids, models (model_names)
 path_prefixes = ["/srv/"]
+recheck_days = 14               # an unchanged entry is judged again after this many days
 [[memory.sources]]
 agent = "hermes"
 kind = "hermes"                 # claude-code | hermes | markdown-dir | file
 path = "~/.hermes/memories"
 [[memory.patterns]]             # your own
-name = "ticket host"
-regex = 'tickets\.example\.org/\S*'
+name = "systemd unit"
+regex = '\b[\w@-]+\.(?:service|timer|path)\b'
 ```
 
-- **Safe by default.** `report` never writes. `fix` rewrites by rule (a value becomes a pointer; sentence punctuation
-  stays), backs up the day's first copy of each file, takes a lock, stops after `max_fixes` per run and checks every result
-  (no fact left, a pointer to a page that exists, 80% of the other words kept). A model rewrites only when the rule can't
-  and the line holds a preset or own pattern: `[memory.llm]` (any OpenAI-compatible endpoint; default `[steward.llm]`),
-  then `fallback_command` (`{prompt}` in its arguments, stdout is the answer). Memory text leaves the machine only if you
-  point the LLM there.
-- **The wiki lists values too.** `just-wiki memory facts` (nightly) asks the LLM for unit, container, job and path names on
-  the verified pages; code filters them (`memory-deny.txt` keeps tools and project names out), and a new value waits one
-  night before it can rewrite anything. A value that leaves the wiki marks memories that still hold it as stale.
-- **Audit.** `just-wiki memory audit` compares each memory with the closest pages and reports contradictions and stale
-  entries. It never rewrites.
-- **Visible.** The Memory tab shows the patterns, the fact-list run, corrections per day, top replaced values, candidates
-  for standing rules (a line in Hermes' `SOUL.md` or a `CLAUDE.md` that stops a value at the source), the audit, each
-  memory with its wiki links and recent events. `just-wiki memory report | candidates | line` print the same as text.
-- **Scheduled.** The nightly run includes it when `[memory] nightly` is true (the default).
-  `just-wiki units --install` adds a path unit that sweeps when a memory folder changes and a 15-minute timer.
+- **Scan** (lint, no LLM): every memory line holding a preset or own pattern is a warning, also when it already points
+  to the wiki: the copied value can still drift.
+- **Audit** (nightly, `[memory.llm]` or `[steward.llm]`): each memory document is compared with the three pages that share
+  most of its words. A verdict is kept until the entry changes or is `recheck_days` old, so edits to pages do not make
+  findings come and go. Each finding has an id for `memory ignore`. Memory text leaves the machine only if you point the
+  LLM there.
+- **Visible.** The Memory tab shows the patterns, what holds a fact now, the audit's findings and each memory with its
+  wiki links. `just-wiki memory report | line` print the same as text. The nightly run includes the audit when
+  `[memory] nightly` is true (the default).
 
 ## Commands
 
@@ -234,7 +228,7 @@ regex = 'tickets\.example\.org/\S*'
 | `memory <cmd>` | the optional memory feature (`just-wiki memory help`) |
 | `stats [days] [--json]` | who contributes what and where, how the wiki is used (the Stats tab) |
 | `questions`, `unchecked`, `usage`, `log` | open questions, unchecked pages, who used the wiki, append to the log |
-| `units [--install]` | systemd user units for MCP, web, the nightly run and (if on) the memory sweep |
+| `units [--install]` | systemd user units for MCP, web and the nightly run |
 
 The wiki is found by `--root DIR`, `$JUST_WIKI_ROOT`, or the nearest `wiki.toml` above the current folder.
 

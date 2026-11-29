@@ -3,15 +3,13 @@
   claude-code   Claude Code's auto-memory: <path>/*.md for every folder the glob finds (default
                 ~/.claude/projects/*/memory). The MEMORY.md index of a folder and the frontmatter of each file are skipped.
   hermes        Hermes' MEMORY.md and USER.md: <path> is the memories folder or one file; entries are separated by a line
-                holding only "§". Written under Hermes' own <file>.lock.
+                holding only "§".
   markdown-dir  any agent that keeps notes as <path>/*.md (glob allowed); lines are the units.
   file          one text or Markdown file; lines are the units.
 
-A Source gives two views of the same text: units() is what a fix rewrites (a line, or a Hermes entry), documents() is
-what the audit reads whole (a file's body, or a Hermes entry). replace() writes one unit back atomically and returns
-False when the file changed meanwhile (the next sweep looks again).
+A Source gives two read-only views of the same text: units() is what the scan checks (a line, or a Hermes entry),
+documents() is what the audit reads whole (a file's body, or a Hermes entry). Nothing here writes to a memory.
 """
-import fcntl
 import glob
 import os
 from dataclasses import dataclass
@@ -69,13 +67,6 @@ class Source:
                 out.append(p)
         return out
 
-    def folders(self):
-        """Folders to watch for changes (a path unit)."""
-        if self.kind == "hermes":
-            p = Path(self.pattern)
-            return [p if p.is_dir() else p.parent]
-        return sorted({f.parent for f in self.files()} | {Path(x) for x in glob.glob(self.pattern) if os.path.isdir(x)})
-
     # ---- what to read
     def units(self):
         out = []
@@ -103,34 +94,6 @@ class Source:
                     label = f"{f.parent.parent.name}/{f.name}" if self.kind == "claude-code" else f.name
                     out.append(Unit(self.agent, label, body, f, self.kind))
         return out
-
-    # ---- write one unit back
-    def replace(self, unit, new):
-        path = unit.path
-        if self.kind == "hermes":
-            with open(path.with_suffix(path.suffix + ".lock"), "a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                try:
-                    entries = path.read_text(encoding="utf-8").split(HERMES_SEP)
-                    if unit.text not in entries:
-                        return False                      # the agent changed it meanwhile
-                    entries[entries.index(unit.text)] = new
-                    tmp = path.with_name(".just-wiki_" + path.name)
-                    tmp.write_text(HERMES_SEP.join(entries), encoding="utf-8")
-                    os.replace(tmp, path)
-                finally:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-            return True
-        text = path.read_text(encoding="utf-8")
-        if unit.text not in text:
-            return False
-        tmp = path.with_name(".just-wiki_" + path.name)
-        tmp.write_text(text.replace(unit.text, new, 1), encoding="utf-8")
-        if path.read_text(encoding="utf-8") != text:      # the agent wrote it while we worked
-            tmp.unlink()
-            return False
-        os.replace(tmp, path)
-        return True
 
 
 def load(cfg):

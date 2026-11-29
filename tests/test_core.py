@@ -480,3 +480,37 @@ def test_panel_tab_runs_the_configured_command(tmp_path, monkeypatch):
     script.write_text("import sys; sys.exit(3)")
     web.PANEL_CACHE.clear()
     assert "failed (exit 3)" in web.panel_view("agent-memory")
+
+
+def test_read_page_section_forgives_and_falls_back_to_paragraphs():
+    """The section misses agents really made: a term that is not a heading, words out of order, backticks."""
+    from just_wiki.mcp_server import find_section
+    body = ("# Example agent\n\nIntro text.\n\n## Stage A0 close and A1/A2 (2026-01-15)\n\nB stuff.\n\n"
+            "## Morning summary (`summary_job.py`)\n\nBrief stuff.\n\n## Commands and jobs\n\n"
+            "The chat bridge patches live in scripts.\n\nOther paragraph.\n\n## Schedule\n\n"
+            "| Time | Job |\n|---|---|\n" + "".join(f"| 0{i}:00 | job-{i} |\n" for i in range(8)) + "| 07:40 | price-check |\n")
+    assert find_section(body, "commands and JOBS").startswith("## Commands and jobs")
+    assert find_section(body, "summary_job.py").startswith("## Morning summary")       # backticks ignored
+    assert find_section(body, "Stage A2").startswith("## Stage A0 close")               # all words, any order
+    out = find_section(body, "chat bridge")
+    assert "## Commands and jobs" in out and "patches live" in out and "Other paragraph" not in out
+    table = find_section(body, "07:40")
+    assert "| Time | Job |" in table and "price-check" in table and "job-3" not in table   # header + matching rows
+    assert find_section(body, "nothing like this") is None and find_section(body, "  ") is None
+
+
+def test_read_page_outline_for_long_pages(wiki, monkeypatch):
+    long = wiki / "systems/long.md"
+    long.write_text("---\ntitle: Long\ntype: system\nstatus: draft\nsummary: s\nsources: [x]\nupdated: 2026-01-01\n"
+                    "updated_by: t\n---\n\n# Long\n\nIntro.\n\n## First part\n\n" + "a " * 3000 + "\n\n## Second part\n\nb\n")
+    w._cfg["root"] = None
+    monkeypatch.setitem(w.cfg()["mcp"], "outline_over", 2000)
+    out = mcp_server.read_page("systems/long")
+    assert "Sections:" in out and "Second part" in out
+    assert mcp_server.read_page("systems/long", section="second").rstrip().endswith("b")
+
+
+def test_secret_check_ignores_key_prefixes_inside_words():
+    assert w.SECRET.search("key sk-" + "a1B2" * 6) and w.SECRET.search("(sk-" + "x" * 24 + ")")
+    assert not w.SECRET.search("note 2026-01-02-disk-at-half-after-cleanup-breakdown-and-more")
+    assert not w.SECRET.search("the graphf_" + "a" * 32)

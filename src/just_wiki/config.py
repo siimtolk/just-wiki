@@ -45,13 +45,9 @@ DEFAULTS = {
     "usage": {"names": {}},
     "schedule": {"command": []},
     "pages": {"types": SETUP_PAGES},
-    # Optional: keep agents' own memory files pointing at the wiki (see just_wiki/memory/__init__.py)
-    "memory": {"enabled": False, "mode": "report", "nightly": True, "sources": [], "presets": ["network"], "path_prefixes": [],
-               "model_names": [], "patterns": [], "max_fixes": 5, "backup_dir": "logs/memory-backups",
-               "backup_days": 90, "interval_min": 15, "facts": True, "fact_folders": [],
-               "fact_kinds": ["unit", "container", "job", "host_path", "model", "chat_id", "port", "address"],
-               "deny_file": "memory-deny.txt", "fact_exclude": [], "audit": True, "rules_files": [], "llm": {},
-               "fallback_command": []},
+    # Optional: report setup facts and stale claims in agents' own memory files (see just_wiki/memory/__init__.py)
+    "memory": {"enabled": False, "nightly": True, "sources": [], "presets": ["network"], "path_prefixes": [],
+               "model_names": [], "patterns": [], "audit": True, "recheck_days": 14, "llm": {}},
 }
 
 

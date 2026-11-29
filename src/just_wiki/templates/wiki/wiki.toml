@@ -82,13 +82,11 @@ types = [
   {folder = "results", type = "result", about = "outputs worth keeping: test results, measurements, reports"},
 ]
 
-# [memory]                 # optional: keep agents' own memory files pointing at the wiki (just-wiki memory help)
+# [memory]                 # optional: report setup facts and stale claims in agents' own memory (just-wiki memory help)
 # enabled = true
-# mode = "report"          # "report": warn only (lint, the Memory tab); "fix": rewrite setup facts into (see wiki <page>), with backups
 # presets = ["network"]    # network (addresses, ports), paths (path_prefixes), chat-ids, models (model_names)
 # path_prefixes = ["/srv/"]
-# facts = true             # nightly: the LLM lists unit/container/job/path names from verified pages (needs [steward.llm] or [memory.llm])
-# audit = true             # nightly: memory vs. wiki, contradicts or stale (report only)
+# audit = true             # nightly: memory vs. wiki, contradicts or stale (needs [steward.llm] or [memory.llm])
 # [[memory.sources]]       # `just-wiki connect claude-code --memory` / `connect hermes --dir=... --memory` add these
 # agent = "claude"
 # kind = "claude-code"     # claude-code | hermes | markdown-dir | file

@@ -58,6 +58,49 @@ def sections(body):
     return out
 
 
+def _norm(text):
+    return " ".join(re.findall(r"\w+", text.lower(), re.UNICODE))
+
+
+def find_section(body, section):
+    """The part of a page body that read_page(section=...) asked for, or None.
+
+    Agents give a heading, part of one, or just a term they hope is a heading ("chat bridge", "07:40"). In order:
+    headings that contain it (case, punctuation and backticks ignored); headings holding all its words; else the
+    paragraphs that mention it, each under its heading, so a term still finds its part of a long page."""
+    want = _norm(section)
+    if not want:
+        return None
+    parts = [s for s in re.split(r"(?m)^(?=#{1,4} )", body) if s.startswith("#")]
+    title = {id(s): _norm(s.splitlines()[0].lstrip("#")) for s in parts}
+    hit = [s for s in parts if want in title[id(s)]]
+    if not hit:
+        words = set(want.split())
+        hit = [s for s in parts if words <= set(title[id(s)].split())]
+    if hit:
+        return "\n".join(hit)
+    paras, current = [], ""
+    for block in re.split(r"\n\s*\n", body):
+        first = block.lstrip().splitlines()[0] if block.strip() else ""
+        if re.match(r"#{1,4} ", first):
+            current = first
+        if want in _norm(block):
+            lines = block.strip().splitlines()
+            rows = [x for x in lines if x.lstrip().startswith("|")]
+            if len(rows) > 6 and len(rows) == len(lines):          # a table: its header and the rows that match
+                block = "\n".join(lines[:2] + [x for x in lines[2:] if want in _norm(x)])
+            paras.append((current, block.strip()))
+    if not paras:
+        return None
+    out, last = [f"No heading matches {section!r}; the paragraphs that mention it:"], None
+    for h, p in paras:
+        if h != last and h and not p.startswith(h):
+            out.append(h)
+        out.append(p)
+        last = h
+    return "\n\n".join(out)
+
+
 def _index():
     """In-memory FTS5 over page sections + pending notes (one row each), rebuilt when any file changes. The search
     grain is the section: a question finds the part of a page that answers it, not the whole page."""
@@ -204,12 +247,12 @@ def read_page(page: str = "", section: str = "", id: str = "", page_id: str = ""
                     "Sections:\n- " + "\n- ".join(lines) + "\n\n" + parts[0][1][:over // 2])
     if section:
         meta, body = w.split(text)
-        parts = re.split(r"(?m)^(?=#{1,4} )", body)
-        hit = [s for s in parts if s.startswith("#") and section.lower() in s.splitlines()[0].lower()]
-        if not hit:
-            heads = [s.splitlines()[0] for s in parts if s.startswith("#")]
-            return f"No section {section!r} in {page}. Headings: " + "; ".join(heads)
-        text = f"(status: {meta.get('status')}, updated: {meta.get('updated')})\n\n" + "\n".join(hit)
+        head = f"(status: {meta.get('status')}, updated: {meta.get('updated')})\n\n"
+        found = find_section(body, section)
+        if found is None:
+            heads = [s.splitlines()[0] for s in re.split(r"(?m)^(?=#{1,4} )", body) if s.startswith("#")]
+            return f"No section or paragraph matching {section!r} in {page}. Headings: " + "; ".join(heads)
+        text = head + found
     if len(text) > MAX_CHARS:
         return text[:MAX_CHARS] + (f"\n\n[CLIPPED: showed {MAX_CHARS} of {len(text)} characters. "
                                    "Ask for one section with read_page(page, section=...).]")
