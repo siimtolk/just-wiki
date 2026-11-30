@@ -72,7 +72,9 @@ PROMPT_LINE = (
 
 # Claude Code shows the server's instructions in every session, so its CLAUDE.md line only adds what they leave out
 CLAUDE_LINE = ('Shared wiki (MCP "{name}"): read it and write notes as its server instructions say, with '
-               'agent="{agent}". The setup brief below is generated from it.')
+               'agent="{agent}". Answer from the setup brief below first, then the wiki; probe the host or the code '
+               "only for what they don't answer.")   # without the last sentence Claude re-checks everything: 2026-11-30
+               # test, 188k tokens per task instead of 94k for the same accuracy
 
 
 def managed_block(path, key, text):

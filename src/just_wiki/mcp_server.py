@@ -25,7 +25,8 @@ LOGGED_ARGS = ("agent", "kind", "title", "topic", "query", "limit", "include_inb
                "max_tokens")
 DEFAULT_INSTRUCTIONS = (
     "Shared wiki: the one source for facts kept here ({folders}). "
-    "For any question about it, look here BEFORE probing or guessing: get_status (current state and open "
+    "For any question about it, look here BEFORE probing or guessing, and probe only for what it doesn't answer: "
+    "get_status (current state and open "
     "questions), then search (matching sections) or search_text (their text), and read_page; get_index for "
     "the catalogue. Trust 'verified' pages; check 'draft'/'stale' ones before acting and say so. Results marked "
     "'inbox (unreviewed)' are unchecked notes: search with include_inbox=false when you will act on the facts. "
