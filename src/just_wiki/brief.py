@@ -355,3 +355,49 @@ def run(show=False, check=False, stats=False, out=print):
     out(f"brief: {size}{len(text)} characters, written to {len(t)} targets"
         + (f"; {dropped} least-used facts left out" if dropped else ""))
     return 0
+
+
+# ---------- from the web UI: rebuild now, set the cap ----------
+
+def refresh(recount=False):
+    """Rebuild the brief now (under the git lock, like the nightly run). recount: ask usage_command again. (ok, message)"""
+    from . import steward
+    said = []
+    with steward.git_lock():
+        if recount:
+            (w.ROOT / "logs/brief-usage.json").unlink(missing_ok=True)
+        try:
+            rc = run(out=said.append)
+        except SystemExit as err:
+            return False, str(err)
+    return rc == 0, " ".join(said) or "brief rebuilt"
+
+
+CAP_LINE = re.compile(r"(?m)^max_tokens[ \t]*=[ \t]*\d+[^\n]*\n?")
+
+
+def set_cap(value, user):
+    """Set [brief] max_tokens in wiki.toml (0: no token cap, max_chars applies), commit it and rebuild. (ok, message)"""
+    from . import edit, steward
+    value = str(value or "").strip().replace(",", "").replace(" ", "")
+    if not value.isdigit() or not (int(value) == 0 or 300 <= int(value) <= 50000):
+        return False, "the cap is a number of tokens from 300 to 50000 (0 = no token cap)"
+    n = int(value)
+    with steward.git_lock():
+        toml = w.ROOT / "wiki.toml"
+        text = toml.read_text(encoding="utf-8") if toml.exists() else ""
+        line = f"max_tokens = {n}             # set by {user} in the web UI, {w.now()[:10]}\n"
+        head = re.search(r"(?m)^\[brief\][ \t]*(?:#.*)?\n?", text)
+        if not head:
+            text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + "[brief]\n" + line
+        else:
+            end = re.search(r"(?m)^\[", text[head.end():])
+            stop = head.end() + end.start() if end else len(text)
+            section = text[head.end():stop]
+            section = CAP_LINE.sub(line, section, count=1) if CAP_LINE.search(section) else line + section
+            text = text[:head.end()] + section + text[stop:]
+        toml.write_text(text, encoding="utf-8")
+        w._cfg.update(root=None, data=None)
+        edit.commit(f"web: {user} set the brief cap to {n} tokens", [toml], user, "schema", f"brief cap {n}")
+    ok, msg = refresh()
+    return ok, (f"Cap set to {n:,} tokens. " if n else "Token cap off (max_chars applies). ") + msg

@@ -1094,7 +1094,7 @@ def memory_view(tok="", flash=""):
     return "\n".join(out)
 
 
-def brief_view(pages):
+def brief_view(pages, tok="", flash=""):
     """The Brief tab: the brief as agents get it, its size against the cap, and every fact's score (kept or left out)."""
     from .. import brief
     st, f = brief.read_state(), w.ROOT / "brief.md"
@@ -1153,6 +1153,17 @@ def brief_view(pages):
         sections.append({"heading": "Fact scores", "text": "No scores yet: they are written by the next just-wiki brief."})
     body = render(text, pages) if text else "<p class='id'>No brief.md yet: run just-wiki brief.</p>"
     html_ = panel_html({"title": "Brief", "sections": sections[:1]})
+    if flash:
+        html_ = html_.replace("</h1>", "</h1>" + notice(flash), 1)
+    html_ += ("<section class='panel'><h2>Cap and rebuild</h2><p class='meta'>Over the cap the least-used facts are left out "
+              "(the pinned sections never). The brief is rebuilt by the nightly run; rebuild it now after a change. Recounting "
+              "agent use reads the session archive again (up to a minute); otherwise the day's count is reused.</p>"
+              f"<form method='post' action='/_brief/cap' class='row'><input type='hidden' name='t' value='{tok}'>"
+              f"<label>Cap <input name='max_tokens' type='number' min='0' max='50000' step='100' value='{max_t or 0}' "
+              "style='width:8em'> tokens</label><button>Save the cap and rebuild</button></form>"
+              f"<form method='post' action='/_brief/refresh' class='row'><input type='hidden' name='t' value='{tok}'>"
+              "<label><input type='checkbox' name='recount' value='1'> recount agent use</label>"
+              "<button class='alt'>Rebuild now</button></form></section>")
     html_ += f"<section class='panel'><details class='fold' open><summary><h2>The brief</h2></summary><div class='brief'>{body}</div></details></section>"
     rest = panel_html({"sections": sections[1:]})
     return html_ + rest[rest.index("</h1>") + 5:]
@@ -1257,7 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/_stats":
                 return self.reply(200, shell("/_stats", "", "Stats", stats_view(q), pages))
             if path == "/_brief":
-                return self.reply(200, shell("/_brief", "", "Brief", brief_view(pages), pages))
+                return self.reply(200, shell("/_brief", "", "Brief", brief_view(pages, tok, q.get("m", [""])[0]), pages))
             if path == "/_memory" and w.cfg()["memory"].get("enabled"):
                 return self.reply(200, shell("/_memory", "", "Memory", memory_view(tok, q.get("m", [""])[0]), pages))
             if path.startswith("/_p/"):
@@ -1346,6 +1357,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 ok, msg = edit.remove_folder(one("folder"), user, one("action") or "empty", one("target"))
             return self.redirect("/_schema?m=" + quote(msg if ok else "Not saved: " + msg))
+        if path in ("/_brief/refresh", "/_brief/cap"):
+            from .. import brief
+            if path.endswith("cap"):
+                ok, msg = brief.set_cap(one("max_tokens"), web_user())
+            else:
+                ok, msg = brief.refresh(recount=one("recount") == "1")
+            return self.redirect("/_brief?m=" + quote(msg if ok else "Not saved: " + msg))
         if path in ("/_memory/ignore", "/_memory/unignore") and w.cfg()["memory"].get("enabled"):
             from ..memory import audit
             said = []

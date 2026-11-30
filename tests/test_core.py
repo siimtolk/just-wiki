@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 
@@ -545,3 +546,20 @@ def test_brief_over_the_cap_leaves_out_the_least_used_facts(tmp_path, monkeypatc
     assert kept["job-6"]["uses"] == 9 and kept["job-1"]["lookups"] == 1 and not kept["job-7"]["kept"]
     assert brief.run(out=lambda s: None) == 0 and "left out" not in brief.stats_text(brief.read_state()).split("\n")[0]
     assert "DROPPED" in brief.stats_text(brief.read_state())
+
+
+def test_brief_cap_set_from_the_web_ui_and_refresh(tmp_path, monkeypatch):
+    import tomllib
+    root = tmp_path / "w"
+    setup.init(str(root))
+    monkeypatch.chdir(root)
+    w.set_root(root)
+    ok, msg = brief.set_cap("1,200", "sam")
+    assert ok and "1,200" in msg, msg
+    assert tomllib.loads((root / "wiki.toml").read_text())["brief"]["max_tokens"] == 1200
+    assert w.cfg()["brief"]["max_tokens"] == 1200 and brief.read_state()["max_tokens"] == 1200
+    ok, _ = brief.set_cap("800", "sam")                       # replaces the line, never adds a second one
+    assert ok and len(re.findall(r"(?m)^max_tokens = ", (root / "wiki.toml").read_text())) == 1
+    assert brief.set_cap("12", "sam")[0] is False and brief.set_cap("lots", "sam")[0] is False
+    ok, msg = brief.refresh(recount=True)
+    assert ok and "written to" in msg
