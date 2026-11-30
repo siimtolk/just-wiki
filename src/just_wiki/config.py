@@ -32,7 +32,8 @@ GENERIC_PAGES = [
 
 DEFAULTS = {
     "wiki": {"name": "JustWiki", "owner": "", "agent": "claude-code"},
-    "mcp": {"host": "127.0.0.1", "port": 8093, "instructions": "", "outline_over": 0},
+    "mcp": {"host": "127.0.0.1", "port": 8093, "instructions": "", "outline_over": 0,
+            "always_load": ["search", "read_page"]},
     "web": {"host": "127.0.0.1", "port": 8094, "user": "wiki", "title": "", "password_file": ".web_password",
             "on_decision": [], "explain_command": [], "panels": []},
     "tickets": {"github_repo": ""},

@@ -70,6 +70,11 @@ PROMPT_LINE = (
     "- Never put secrets, tokens or passwords in a note or in your memory: say where they are stored.")
 
 
+# Claude Code shows the server's instructions in every session, so its CLAUDE.md line only adds what they leave out
+CLAUDE_LINE = ('Shared wiki (MCP "{name}"): read it and write notes as its server instructions say, with '
+               'agent="{agent}". The setup brief below is generated from it.')
+
+
 def managed_block(path, key, text):
     """Put text between <!-- just-wiki:key --> markers in path (created if missing). True when the file changed."""
     path = Path(path).expanduser()
@@ -143,7 +148,7 @@ def connect(args):
             print(f"added MCP server {name!r} → {url} (user scope: every Claude Code session)")
         if "--no-brief" not in args:
             text = (f"# {w.cfg()['wiki']['name']} ({w.ROOT})\n\n"
-                    + PROMPT_LINE.format(name=name, agent="claude-code") + f"\n\n@{w.ROOT / 'brief.md'}")
+                    + CLAUDE_LINE.format(name=name, agent="claude-code") + f"\n\n@{w.ROOT / 'brief.md'}")
             changed = managed_block("~/.claude/CLAUDE.md", key, text)
             print("~/.claude/CLAUDE.md: " + ("brief import added" if changed else "already up to date"))
         if "--no-allow" in args:

@@ -32,7 +32,7 @@ def test_connect_allows_the_wiki_tools_so_notes_can_be_written(home, capsys):
     assert settings(home) == {"permissions": {"allow": ["mcp__wiki"]}}
     assert "added 'mcp__wiki' to permissions.allow" in out and "--no-allow" in out
     assert "mcp add --scope user --transport http wiki" in (home / "claude-calls.txt").read_text()
-    assert "submit_note" in (home / ".claude/CLAUDE.md").read_text()                       # the rule is installed too
+    assert "server instructions" in (home / ".claude/CLAUDE.md").read_text()   # the rule itself comes with the server
 
 
 def test_other_settings_are_kept_and_a_rerun_changes_nothing(home, capsys):

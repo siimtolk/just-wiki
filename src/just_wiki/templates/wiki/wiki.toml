@@ -9,6 +9,8 @@ agent = "claude-code"      # updated_by for the steward
 host = "127.0.0.1"         # 0.0.0.0 to serve other machines or containers (they need the bearer token in .mcp_token)
 port = 8093
 # instructions = "..."     # what agents are told about this wiki when they connect
+# always_load = ["search", "read_page"]   # tools Claude Code loads up front instead of behind its tool search
+#                                         # (saves a model call per task; [] defers all)
 
 [web]
 host = "127.0.0.1"

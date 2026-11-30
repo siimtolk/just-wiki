@@ -27,7 +27,8 @@ DEFAULT_INSTRUCTIONS = (
     "Shared wiki: the one source for facts kept here ({folders}). "
     "For any question about it, look here BEFORE probing or guessing: get_status (current state and open "
     "questions), then search (matching sections) or search_text (their text), and read_page; get_index for "
-    "the catalogue. Trust 'verified' pages; check 'draft'/'stale' ones before acting and say so. "
+    "the catalogue. Trust 'verified' pages; check 'draft'/'stale' ones before acting and say so. Results marked "
+    "'inbox (unreviewed)' are unchecked notes: search with include_inbox=false when you will act on the facts. "
     "Write only with submit_note, in the same turn, before you reply, when " + notes.WRITE_WHEN + ". "
     "One fact per note, with numbers, dates, paths and a real source; none for chat, opinions or one-off errors. "
     "Never put secrets, tokens or passwords in a note.")
@@ -352,8 +353,12 @@ def build(mcp_cls=None):
     tools = [get_index, get_status, search, search_text, read_page, submit_note]
     if issues.repo():
         tools[5:5] = [list_tickets, read_ticket]
-    for fn in tools:
-        mcp.tool(structured_output=False)(logged(fn))     # text only: the structured copy doubled every result
+    always = set(c.get("always_load") or ())
+    for fn in tools:                                   # text only: the structured copy doubled every result
+        # Claude Code defers MCP tools behind its tool search, which costs a whole model call before the first use;
+        # the tools named in always_load are sent with every request instead (a few hundred tokens each)
+        meta = {"anthropic/alwaysLoad": True} if fn.__name__ in always else None
+        mcp.tool(structured_output=False, meta=meta)(logged(fn))
     return mcp
 
 

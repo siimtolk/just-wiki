@@ -137,6 +137,10 @@ def test_mcp_tools(wiki):
     assert [type(x).__name__ for x in out] == ["TextContent"]      # no structured copy: it doubled every result
     assert mcp_server.read_page(id="systems/example") == mcp_server.read_page("systems/example")   # aliases
     assert "Example" in mcp_server.search_text("example service")                              # focused default
+    listed = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    assert listed["search"].meta == {"anthropic/alwaysLoad": True}                              # loaded up front
+    assert listed["read_page"].meta == {"anthropic/alwaysLoad": True}
+    assert not listed["submit_note"].meta                                                      # the rest on request
 
 
 def test_open_questions(wiki):
