@@ -5,7 +5,7 @@
   just-wiki web                         the web UI for people
   just-wiki lint [--fix | --stale]      health check; --fix also rebuilds index.md
   just-wiki live [--check | --show X]   refresh the generated blocks
-  just-wiki brief [--show | --check]    write the brief to its targets
+  just-wiki brief [--show | --check | --stats]   write the brief to its targets (--stats: size, cap, fact scores)
   just-wiki steward [--force] [--only=notes,questions,stale,unchecked] [--print|--install]   run the steward now
   just-wiki steward --due               the agent check of unchecked pages, only if one waited long enough (for a timer)
   just-wiki unchecked [--json]          pages the pipeline steward changed from notes nobody checked yet
@@ -69,7 +69,7 @@ def main(argv=None):
         return live.run(check="--check" in args, show=args[args.index("--show") + 1] if "--show" in args else None)
     if cmd == "brief":
         from . import brief
-        return brief.run(show="--show" in args, check="--check" in args)
+        return brief.run(show="--show" in args, check="--check" in args, stats="--stats" in args)
     if cmd == "steward":
         from . import steward
         if "--print" in args:

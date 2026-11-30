@@ -10,16 +10,32 @@ Content, in the order of [brief] sections:
   ["cmd", "arg"…]   a command whose stdout is one Markdown section (e.g. facts read from the host)
 Targets ([[brief.targets]]): `path`, and `mode` = "file" (the whole file is the brief, default) or "block" (only
 between <!-- brief --> and <!-- /brief --> in an existing file); optional `prefix` text before the brief.
-brief.md in the wiki root is always written; lint fails when it is edited by hand. A brief over max_chars fails.
+brief.md in the wiki root is always written; lint fails when it is edited by hand.
+
+The cap: max_tokens (estimated as characters / chars_per_token; measure it once on your model) or, without it,
+max_chars. Over the cap the brief is curated, not failed: in every section not listed in `pinned` (by heading), each
+top-level list item is one fact, scored by how much agents used it over the last usage_days: sessions where an agent's
+own words or tool calls named it (`usage_command`, optional) plus wiki searches and reads that asked for it
+(logs/usage.jsonl). The lowest-scored facts go first (ties: the later one), and the section says how many more the wiki
+has. It fails only when the pinned sections alone are over the cap. What was kept and dropped, with the scores, is in
+logs/brief.json (the Brief tab of the web UI, `just-wiki brief --stats`).
+
+usage_command gets {"days": N, "items": [{"id", "keys"}]} as JSON on stdin and prints {"<id>": sessions} as JSON. Its
+answer is kept for a day (logs/brief-usage.json), because the brief is built several times a night.
 
   just-wiki brief            write all targets
   just-wiki brief --show     print the brief
   just-wiki brief --check    exit 1 if a target differs from what would be written
+  just-wiki brief --stats    size, cap, and every fact's score (kept or dropped)
 """
 import hashlib
 import json
+import math
 import re
 import subprocess
+import time
+from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import config
@@ -65,22 +81,204 @@ def command_section(cmd):
     return r.stdout
 
 
-def build():
+def cap(c):
+    """(cap in characters, cap in tokens or None)."""
+    if int(c.get("max_tokens") or 0):
+        return int(int(c["max_tokens"]) * float(c["chars_per_token"])), int(c["max_tokens"])
+    return int(c["max_chars"]), None
+
+
+def tokens(text, c):
+    return math.ceil(len(text) / float(c["chars_per_token"]))
+
+
+# ---------- facts: the list items of a section ----------
+
+TICKED = re.compile(r"`([^`\n]+)`")
+NAME = re.compile(r"(?<![\w./@-])[a-z][a-z0-9]*(?:[-_@][a-z0-9]+)+(?![\w-])")
+LABEL = re.compile(r"^- \*{0,2}([^:*`\n]{3,40}?)\*{0,2}:\s")
+KIND = re.compile(r"\b(?:unit|container|service|timer) ([A-Za-z][\w.@-]{2,})")
+PORT = re.compile(r"^[\w.\[\]:]*:(\d{2,5})$")
+
+
+def blocks(section):
+    """[("item"|"text", lines)] of one section: a top-level `- ` line and its indented continuation is one item."""
+    out = []
+    for line in section.rstrip("\n").split("\n"):
+        if line.startswith("- "):
+            out.append(["item", [line]])
+        elif line.startswith((" ", "\t")) and line.strip() and out and out[-1][0] == "item":
+            out[-1][1].append(line)
+        elif out and out[-1][0] == "text":
+            out[-1][1].append(line)
+        else:
+            out.append(["text", [line]])
+    return [(k, "\n".join(v)) for k, v in out]
+
+
+def keys_of(item):
+    """The words an agent would use for this fact: `code` spans (a host:port as its port), hyphenated names, the name
+    after unit/container/service/timer, and a capitalised label before the first colon."""
+    keys = []
+    for t in TICKED.findall(item):
+        t = t.strip()
+        m = PORT.match(t)
+        if m:
+            keys.append(m.group(1))
+        elif "<" not in t and len(t) >= 4:
+            keys.append(t.removesuffix("@g.us"))
+    plain = TICKED.sub(" ", item)
+    keys += NAME.findall(plain) + KIND.findall(plain)
+    m = LABEL.match(item)
+    if m and m.group(1)[0].isupper():
+        keys.append(m.group(1).strip())
+    return list(dict.fromkeys(k for k in keys if re.search(r"[A-Za-z0-9]{3}", k)))
+
+
+def item_id(heading, item):
+    return f"{heading}/{hashlib.sha256(item.encode()).hexdigest()[:8]}"
+
+
+def facts(parts, c):
+    """[{id, section, text, keys, pinned}] of every list item, keys shared by 3+ items dropped (they name none)."""
+    pinned = {p.lower() for p in c.get("pinned") or []}
+    out = []
+    for part in parts[1:]:
+        heading = part.split("\n", 1)[0].lstrip("# ").strip()
+        for kind, text in blocks(part):
+            if kind == "item":
+                out.append({"id": item_id(heading, text), "section": heading, "text": text, "keys": keys_of(text),
+                            "pinned": heading.lower() in pinned})
+    common = Counter(k.lower() for f in out for k in set(f["keys"]))
+    for f in out:
+        f["keys"] = [k for k in f["keys"] if common[k.lower()] < 3][:8]
+    return out
+
+
+def matcher(keys):
+    return re.compile("|".join(r"(?<![\w-])" + re.escape(k) + r"(?![\w-])" for k in keys), re.I) if keys else None
+
+
+def lookups(items, days):
+    """{id: wiki searches and reads in the last `days` days whose query or page section named one of its keys}."""
+    f = w.ROOT / "logs/usage.jsonl"
+    if not f.exists():
+        return {}
+    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M")
+    asks = []
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("ts", "") >= since and r.get("tool") in ("search", "search_text", "read_page"):
+            asks.append(" ".join(str(r.get(k) or "") for k in ("query", "section")))
+    out = {}
+    for it in items:
+        rx = matcher(it["keys"])
+        n = sum(1 for a in asks if rx and rx.search(a))
+        if n:
+            out[it["id"]] = n
+    return out
+
+
+def agent_uses(items, c, out=print):
+    """{id: sessions} from usage_command, cached for a day by the item ids it was asked about."""
+    cmd = c.get("usage_command") or []
+    if not cmd:
+        return {}, None
+    cache = w.ROOT / "logs/brief-usage.json"
+    ids = sorted(i["id"] for i in items)
+    try:
+        hit = json.loads(cache.read_text())
+        if time.time() - hit["at"] < 20 * 3600 and set(ids) <= set(hit["uses"]) | set(hit.get("asked", [])):
+            return hit["uses"], hit["when"]
+    except (OSError, ValueError, KeyError):
+        pass
+    argv = [config.expand(a, w.ROOT) for a in cmd]
+    ask = json.dumps({"days": int(c["usage_days"]), "items": [{"id": i["id"], "keys": i["keys"]} for i in items]})
+    try:
+        r = subprocess.run(argv, input=ask, capture_output=True, text=True, timeout=600, cwd=w.ROOT)
+        uses = {str(k): int(v) for k, v in json.loads(r.stdout).items()} if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        uses = None
+    if uses is None:
+        out(f"brief: usage_command {argv[0]} failed; facts are ranked by wiki lookups only")
+        return {}, None
+    when = w.now()
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps({"at": time.time(), "when": when, "asked": ids, "uses": uses}) + "\n")
+    return uses, when
+
+
+def render_parts(parts, drop):
+    """The brief text without the dropped item ids; a section that lost items says how many the wiki has."""
+    out = [parts[0]]
+    for part in parts[1:]:
+        heading = part.split("\n", 1)[0].lstrip("# ").strip()
+        bs, kept, gone, last = blocks(part), [], 0, None
+        for kind, text in bs:
+            if kind == "item" and item_id(heading, text) in drop:
+                gone += 1
+                continue
+            kept.append(text)
+            if kind == "item":
+                last = len(kept) - 1
+        if gone:
+            line = f"- {gone} more not listed here (used least): search the wiki."
+            kept.insert(last + 1 if last is not None else len(kept), line)
+        out.append("\n".join(kept) + "\n")
+    return "\n".join(out)
+
+
+def build(out=print, stats=None):
+    """The brief text, curated to the cap. `stats`, a dict, is filled with what logs/brief.json records."""
     c = w.cfg()["brief"]
+    max_c, max_t = cap(c)
     parts = [c["head"] or DEFAULT_HEAD]
     for s in c["sections"]:
         if isinstance(s, str) and s.startswith("folder:"):
-            part = folder_section(s.split(":", 1)[1], int(c["max_chars"]) - sum(map(len, parts)) - 50)
+            part = folder_section(s.split(":", 1)[1], max_c - sum(map(len, parts)) - 50)
         else:
             part = howto_section() if s == "howto" else command_section(s)
         if part:
             parts.append(part)
-    text = "\n".join(parts)
+    full = "\n".join(parts)
+    items = facts(parts, c)
+    drop = set()
+    uses, uses_when = agent_uses(items, c, out)       # always: the stats show every fact's score, cut or not
+    looks = lookups(items, int(c["usage_days"]))
+    for i in items:
+        i["uses"], i["lookups"] = (uses.get(i["id"], 0) if uses_when else None), looks.get(i["id"], 0)
+    if len(full) > max_c:
+        order = sorted((p for p in enumerate(items) if not p[1]["pinned"]),
+                       key=lambda p: ((p[1]["uses"] or 0) + p[1]["lookups"], -p[0]))
+        text = full
+        for _, it in order:
+            if len(text) <= max_c:
+                break
+            drop.add(it["id"])
+            text = render_parts(parts, drop)
+    else:
+        text = full
     if w.SECRET.search(text):
         raise SystemExit("brief: the brief looks like it holds a secret; not written")
-    if len(text) > int(c["max_chars"]):
-        raise SystemExit(f"brief: the brief is {len(text)} characters, over the {c['max_chars']} cap; shorten a "
-                         "<!-- brief --> snippet or drop a section")
+    if len(text) > max_c:
+        what = f"{tokens(text, c)} tokens (est.), over the {max_t}-token cap" if max_t else \
+            f"{len(text)} characters, over the {c['max_chars']} cap"
+        raise SystemExit(f"brief: the brief is {what} even with every unpinned fact dropped; shorten a pinned section "
+                         "or a <!-- brief --> snippet")
+    if stats is not None:
+        sizes = {}
+        for part in render_parts(parts, drop).split("\n## ")[1:]:
+            sizes[part.split("\n", 1)[0].strip()] = len(part) + 4
+        stats.update({"chars": len(text), "tokens": tokens(text, c), "max_tokens": max_t, "max_chars": max_c,
+                      "chars_per_token": float(c["chars_per_token"]), "full_chars": len(full),
+                      "full_tokens": tokens(full, c), "usage_days": int(c["usage_days"]), "usage_from": uses_when,
+                      "curated": bool(drop), "sections": sizes,
+                      "facts": [{**{k: i[k] for k in ("id", "section", "text", "keys", "pinned")},
+                                 "uses": i.get("uses"), "lookups": i.get("lookups"), "kept": i["id"] not in drop}
+                                for i in items]})
     return text
 
 
@@ -101,9 +299,39 @@ def targets(text):
     return out
 
 
-def run(show=False, check=False, out=print):
+def state_file():
+    return w.ROOT / "logs/brief.json"
+
+
+def read_state():
+    try:
+        return json.loads(state_file().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def stats_text(st):
+    if not st.get("chars"):
+        return "brief: no stats yet (run just-wiki brief)"
+    capline = f"{st['tokens']} tokens (est.) of {st['max_tokens']}" if st.get("max_tokens") else \
+        f"{st['chars']} characters of {st['max_chars']}"
+    lines = [f"brief: {capline}, {st['chars']} characters, written {st.get('written', '?')}",
+             f"uncurated it would be {st['full_tokens']} tokens; " + (
+                 f"{sum(not f['kept'] for f in st['facts'])} facts dropped" if st.get("curated") else "nothing dropped")]
+    for f in sorted(st.get("facts", []), key=lambda f: (f["pinned"], f["kept"], (f["uses"] or 0) + (f["lookups"] or 0))):
+        mark = "pinned" if f["pinned"] else "kept" if f["kept"] else "DROPPED"
+        score = f"uses {'-' if f['uses'] is None else f['uses']:>3} lookups {f['lookups'] or 0:3}  "
+        lines.append(f"  {mark:7} {score}{f['section'][:18]:18} {f['text'][2:90]}")
+    return "\n".join(lines)
+
+
+def run(show=False, check=False, stats=False, out=print):
     w.require_root()
-    text = build()
+    if stats:
+        out(stats_text(read_state()))
+        return 0
+    st = {}
+    text = build(out, st)
     if show:
         out(text)
         return 0
@@ -118,9 +346,12 @@ def run(show=False, check=False, out=print):
     for p, c in t.items():
         if not p.exists() or p.read_text(encoding="utf-8") != c:
             p.write_text(c, encoding="utf-8")
-    state = w.ROOT / "logs/brief.json"
+    state = state_file()
     state.parent.mkdir(exist_ok=True)
-    state.write_text(json.dumps({"written": w.now(), "chars": len(text),
-                                 "sha256": hashlib.sha256(text.encode()).hexdigest()}) + "\n")
-    out(f"brief: {len(text)} characters, written to {len(t)} targets")
+    state.write_text(json.dumps({"written": w.now(), **st, "targets": [str(p) for p in t],
+                                 "sha256": hashlib.sha256(text.encode()).hexdigest()}, ensure_ascii=False) + "\n")
+    size = f"{st['tokens']} tokens (est.) of {st['max_tokens']}, " if st.get("max_tokens") else ""
+    dropped = sum(not f["kept"] for f in st["facts"])
+    out(f"brief: {size}{len(text)} characters, written to {len(t)} targets"
+        + (f"; {dropped} least-used facts left out" if dropped else ""))
     return 0

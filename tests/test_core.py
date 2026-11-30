@@ -514,3 +514,34 @@ def test_secret_check_ignores_key_prefixes_inside_words():
     assert w.SECRET.search("key sk-" + "a1B2" * 6) and w.SECRET.search("(sk-" + "x" * 24 + ")")
     assert not w.SECRET.search("note 2026-01-02-disk-at-half-after-cleanup-breakdown-and-more")
     assert not w.SECRET.search("the graphf_" + "a" * 32)
+
+
+def test_brief_over_the_cap_leaves_out_the_least_used_facts(tmp_path, monkeypatch):
+    """Over max_tokens the brief is curated: unpinned list items with the lowest score go, the section says how many."""
+    import json as _json
+    root = tmp_path / "w"
+    setup.init(str(root))
+    monkeypatch.chdir(root)
+    jobs = tmp_path / "jobs.py"
+    jobs.write_text("print('## Schedule\\n')\n" + "".join(f"print('- 0{i}:00: `job-{i}` (timer)')\n" for i in range(8))
+                    + "print('\\nNight window rule.')\n")
+    uses = tmp_path / "uses.py"
+    uses.write_text("import json,sys\nask=json.load(sys.stdin)\n"
+                    "print(json.dumps({i['id']: (9 if 'job-6' in i['keys'] else 0) for i in ask['items']}))\n")
+    toml = (root / "wiki.toml").read_text()
+    toml = toml.replace('sections = ["howto", "folder:preferences"]', f'sections = [["{sys.executable}", "{jobs}"]]\n'
+                        f'max_tokens = 100\nchars_per_token = 3.5\nusage_command = ["{sys.executable}", "{uses}"]')
+    (root / "wiki.toml").write_text(toml)
+    w.set_root(root)
+    (root / "logs").mkdir(exist_ok=True)
+    (root / "logs/usage.jsonl").write_text(_json.dumps({"ts": "2999-01-01 00:00", "tool": "search", "query": "when does job-1 run"}) + "\n")
+    st = {}
+    text = brief.build(lambda s: None, st)
+    assert len(text) <= 350 and st["curated"] and st["tokens"] <= 100
+    assert "`job-6`" in text and "`job-1`" in text            # used by agents / looked up in the wiki: kept
+    assert "`job-7`" not in text                              # never used, and the later one goes first
+    assert "more not listed here (used least)" in text and "Night window rule." in text
+    kept = {f["text"].split("`")[1]: f for f in st["facts"]}
+    assert kept["job-6"]["uses"] == 9 and kept["job-1"]["lookups"] == 1 and not kept["job-7"]["kept"]
+    assert brief.run(out=lambda s: None) == 0 and "left out" not in brief.stats_text(brief.read_state()).split("\n")[0]
+    assert "DROPPED" in brief.stats_text(brief.read_state())

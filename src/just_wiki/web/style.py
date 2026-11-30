@@ -125,6 +125,7 @@ tr.mine td{background:var(--mine)}
 .badge.soft{background:var(--code);color:var(--text)}.badge.dot-run{background:none;color:var(--ok)}
 details.fold>summary{cursor:pointer;list-style:none}details.fold>summary h2{display:inline-block;margin:0 0 .3em;border:0;padding:0;font-size:1.08rem}
 details.fold>summary::before{content:'▸ ';color:var(--muted)}details.fold[open]>summary::before{content:'▾ '}
+.brief{font-size:.9rem;max-height:70vh;overflow:auto;border-top:1px solid var(--line);margin-top:8px;padding-top:4px}.brief h1{font-size:1.1rem}.brief h2{font-size:1rem;border:0;margin:1em 0 .3em}.brief li{margin:.1em 0}
 ul.answered li{padding:4px 0;border-bottom:1px solid var(--line)}
 .scopes{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .secthead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:1.6em 0 .6em;border-bottom:1px solid var(--line);padding-bottom:4px}

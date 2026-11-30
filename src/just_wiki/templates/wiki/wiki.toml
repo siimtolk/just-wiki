@@ -28,7 +28,11 @@ github_repo = ""           # "owner/repo": its open issues are tickets (MCP list
 # uptime = ["uptime"]
 
 [brief]
-max_chars = 9000
+max_chars = 9000            # the cap without max_tokens
+# max_tokens = 2500         # the cap in tokens (characters / chars_per_token; measure that ratio on your model)
+# chars_per_token = 3.5
+# pinned = ["How to"]       # sections (by heading) never curated; over the cap the least-used facts of the rest go
+# usage_command = []        # how often agents used each fact (see `just-wiki brief`); wiki lookups count without it
 sections = ["howto", "folder:preferences"]   # "howto" = <!-- brief --> snippets of pages; "folder:<name>" = that
                            # folder's pages (standing instructions belong in context); or a command (a list)
 # [[brief.targets]]        # where to copy the brief besides brief.md
