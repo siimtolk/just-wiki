@@ -17,9 +17,9 @@ max_chars. Over the cap the brief is curated, not failed: in every section not l
 top-level list item is one fact, scored by how much agents used it over the last usage_days: sessions where an agent's
 own words or tool calls named it (`usage_command`, optional) plus wiki searches and reads that asked for it
 (logs/usage.jsonl; `lookups = false` leaves these out, e.g. when tests search the wiki and usage_command already
-counts the wiki searches of real sessions). The lowest-scored facts go first (ties: the later one), and the
-section says how many more the wiki has. It fails only when the pinned sections alone are over the cap. What was kept and dropped, with the scores, is in
-logs/brief.json (the Brief tab of the web UI, `just-wiki brief --stats`).
+counts the wiki searches of real sessions). The lowest-scored facts go first (ties: the later one), and the section
+says how many more the wiki has. It fails only when the pinned sections alone are over the cap. What was kept and
+dropped, with the scores, is in logs/brief.json (the Brief tab of the web UI, `just-wiki brief --stats`).
 
 usage_command gets {"days": N, "items": [{"id", "keys"}]} as JSON on stdin and prints {"<id>": sessions} as JSON. Its
 answer is kept for a day (logs/brief-usage.json), because the brief is built several times a night.
@@ -255,7 +255,7 @@ def build(out=print, stats=None):
         i["lookups"] = looks.get(i["id"], 0) if count_looks else None
     if len(full) > max_c:
         order = sorted((p for p in enumerate(items) if not p[1]["pinned"]),
-                       key=lambda p: ((p[1]["uses"] or 0) + p[1]["lookups"], -p[0]))
+                       key=lambda p: ((p[1]["uses"] or 0) + (p[1]["lookups"] or 0), -p[0]))
         text = full
         for _, it in order:
             if len(text) <= max_c:

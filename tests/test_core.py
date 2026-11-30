@@ -569,7 +569,8 @@ def test_brief_lookups_can_be_left_out(tmp_path, monkeypatch):
     root = tmp_path / "w"
     setup.init(str(root))
     monkeypatch.chdir(root)
-    toml = (root / "wiki.toml").read_text().replace("max_chars = 9000", "max_chars = 9000\nlookups = false", 1)
+    toml = (root / "wiki.toml").read_text().replace("max_chars = 9000", "max_chars = 9000\nlookups = false\nmax_tokens = 300", 1)
+    (root / "preferences/long.md").write_text("---\ntitle: Long\ntype: preference\n---\n\n" + "- a fact `x-1`\n" * 300)
     (root / "wiki.toml").write_text(toml)
     w.set_root(root)
     (root / "logs").mkdir(exist_ok=True)
