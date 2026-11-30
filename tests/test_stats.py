@@ -221,3 +221,24 @@ def test_page_reads_tell_outlines_and_section_misses_apart(wiki):
     assert tiles["outline"] == "1" and tiles["section missed"] == "1"
     assert sec["table"]["rows"][0][2] == "Toner"
     assert usage.current(30)["pages_read"] >= 1
+
+
+def test_worth_a_look_says_who_acts_on_each_item(wiki):
+    from just_wiki import verify
+
+    def look():
+        return section(stats.build(30), "Worth a look")["items"]
+
+    printer = next(i for i in look() if "topics/printer" in i["title"])
+    assert "next run" in printer["text"]                                              # the steward will check it
+    assert verify.add_drafts() == ["topics/printer"]
+    w.append_log("steward", "verify topics/printer: no manual to check against, left draft")
+    verify.reconcile()
+    printer = next(i for i in look() if "topics/printer" in i["title"])
+    assert "a person should look" in printer["text"]                                  # checked and could not verify
+
+    (w.ROOT / "log.md").write_text("- [2000-01-01 06:40] steward | merge x → topics/backups: old\n")
+    assert not any(i["tag"] == "waiting" for i in look())                             # newer than the last run: not due yet
+    (w.ROOT / "log.md").write_text("- [2099-01-01 06:40] steward | merge x → topics/backups: later\n")
+    waiting = [i["title"] for i in look() if i["tag"] == "waiting"]
+    assert waiting == ["2 notes from hermes older than the last steward run (2099-01-01 06:40)"]

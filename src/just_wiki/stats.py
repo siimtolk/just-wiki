@@ -82,6 +82,17 @@ def steward_actions():
     return out
 
 
+def last_steward_run():
+    """'YYYY-MM-DD HH:MM' of the steward's last line in log.md, or '' when it never ran."""
+    if not w.LOG or not w.LOG.exists():
+        return ""
+    for line in w.LOG.read_text(encoding="utf-8").splitlines()[::-1]:
+        m = re.match(r"^- \[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\] steward \| ", line)
+        if m:
+            return m.group(1)
+    return ""
+
+
 def page_table():
     """{page id: {status, updated, folder}}."""
     out = {}
@@ -361,14 +372,17 @@ def build(days=30):
     for g in [g for g in all_gaps if is_open(g)][:5]:
         look.append({"title": f"Searched {g['count']}x and found nothing: {g['query']}", "text": "The steward reviews this on its next "
                      "run: a missing page, or the term is worded differently from how agents ask.", "tag": "gap"})
+    from . import verify
     for p, c in read_count.most_common(30):
         if pages.get(p, {}).get("status") in ("draft", "stale") and c >= 2:
-            look.append({"title": f"{p}: read {c} times but {pages[p]['status']}", "text": "A page agents rely on should be verified "
-                         "or refreshed.", "tag": pages[p]["status"]})
-    for a, e in by_agent.items():
-        if e["waiting"] >= 5:
-            look.append({"title": f"{e['waiting']} notes from {a} are waiting", "text": "The steward has not merged them yet.",
-                         "tag": "waiting"})
+            text = ("The steward checked it and could not verify it: a person should look." if verify.settled_unchanged(p)
+                    else "On the steward's list: it re-checks the page on its next run.")
+            look.append({"title": f"{p}: read {c} times but {pages[p]['status']}", "text": text, "tag": pages[p]["status"]})
+    last_run = last_steward_run()                 # notes newer than the last run are simply not due yet
+    overdue = collections.Counter(n["agent"] for n in notes if n["state"] == "waiting" and n["created"] < last_run)
+    for a, k in overdue.most_common():
+        look.append({"title": f"{k} note{'s' if k > 1 else ''} from {a} older than the last steward run ({last_run})",
+                     "text": "The steward ran after they arrived and did not merge them: check its log.", "tag": "waiting"})
     sections.append({"heading": "Worth a look", "items": look[:10], "text": "" if look else "Nothing stands out in this period."})
     for s in sections:
         if s.get("table") is None:

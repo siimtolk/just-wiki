@@ -8,7 +8,7 @@
   just-wiki brief [--show | --check | --stats]   write the brief to its targets (--stats: size, cap, fact scores)
   just-wiki steward [--force] [--only=notes,questions,stale,unchecked] [--print|--install]   run the steward now
   just-wiki steward --due               the agent check of unchecked pages, only if one waited long enough (for a timer)
-  just-wiki unchecked [--json]          pages the pipeline steward changed from notes nobody checked yet
+  just-wiki unchecked [--json]          pages nobody checked yet: changed from notes, or drafts agents keep reading
   just-wiki questions [--steward] [--json]   open questions with ids, owners and answers
   just-wiki nightly                     live, brief, lint, steward when needed, push, report
   just-wiki note <agent> <kind> <title> --source S… [--topic P]   write a note (body on stdin)
@@ -88,6 +88,7 @@ def main(argv=None):
     if cmd == "unchecked":
         from . import verify
         w.require_root()
+        verify.add_drafts()
         entries = verify.reconcile()
         if "--json" in args:
             print(json.dumps(entries, indent=1, ensure_ascii=False))

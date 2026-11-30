@@ -148,6 +148,8 @@ def waiting():
     pending_commands, open questions it should settle by itself (due reminders, agent-owned), stale pages."""
     from . import stats, verify
     answers = sum(len(v) for v in questions.answers().values())
+    if verify.settings()["enabled"]:
+        verify.add_drafts()                       # drafts agents rely on: the daily run checks them
     unchecked = len(verify.reconcile()) if verify.settings()["enabled"] else 0
     return {"notes": len(w.inbox_notes()) - answers, "answers": answers, "other": extra_pending(),
             "questions": sum(questions.needs_steward(q) for q in questions.rows()), "stale": len(lint.stale_pages()),

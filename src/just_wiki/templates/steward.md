@@ -58,12 +58,15 @@ steps, then step 7 (lint and commit) and the summary.
    5. `git add -A && git commit -m "steward: <reverify|refresh> <page id>"` — one commit per page.
 4b. **Unchecked pages.** The pipeline steward changes pages from notes without checking the claims; code checks what it
    can, and a page whose notes it could not check becomes `draft` and is listed by `just-wiki unchecked` (oldest first,
-   with the notes behind it). Re-check **at most {per_run}** per run, as in step 4: read the page, the listed notes in
-   `inbox/_processed/` and their sources; check the claims against the sources and the host, read-only.
+   with the notes behind it). The list also has `draft` pages agents keep reading ("draft, read N times"), with no
+   notes: check the whole page against its `sources`. Re-check **at most {per_run}** per run, as in step 4: read the
+   page, the listed notes in `inbox/_processed/` and their sources; check the claims against the sources and the host,
+   read-only.
    - all hold → `status: verified`, today's `updated`; something is wrong → correct it from the source (or record
      the disagreement with both sources); not checkable → leave it `draft` and say why.
    - `just-wiki log steward "verify <page id>: <what you checked or changed, one line>"`, one commit per page.
-     A page you set `verified` leaves the list by itself.
+     A page you set `verified` leaves the list by itself; one you left `draft` after logging `verify` stays off it
+     until the page changes.
 4c. **Search gaps.** Agents searched for these and the wiki found nothing (`just-wiki gaps` lists the open ones with how often
    and when; one you already reviewed stays closed unless it keeps coming back). Handle **every open gap, at most 5** a run,
    the most frequent first. How often it was searched only orders them: a gap searched once is still a gap, never a reason to

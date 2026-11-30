@@ -588,3 +588,50 @@ def test_answer_to_a_question_that_is_gone_is_merged_like_a_note(wiki, monkeypat
     assert pipeline.run(out=lambda *_: None) == 0
     assert not w.inbox_notes()
     assert "kept, Siim 2026-11-02" in (wiki / "systems/example.md").read_text()
+
+
+def read_page(wiki, page, n):
+    from datetime import datetime
+    (wiki / "logs").mkdir(exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with open(wiki / "logs/usage.jsonl", "a") as f:
+        for _ in range(n):
+            f.write(json.dumps({"ts": ts, "ip": "127.0.0.1", "ua": "claude-code/2", "tool": "read_page", "outcome": "ok",
+                                "page": page}) + "\n")
+
+
+def test_drafts_agents_read_join_the_list_until_checked(wiki):
+    from just_wiki import verify
+    path = wiki / "systems/example.md"
+    meta, body = w.split(path.read_text())
+    path.write_text(w.dump({**meta, "status": "draft"}, body))
+    read_page(wiki, "systems/example", 1)
+    assert verify.add_drafts() == []                                  # read once: not yet
+    read_page(wiki, "systems/example", 1)
+    assert steward.waiting()["unchecked"] == 1                        # read twice: listed, so the daily run starts
+    entry = verify.load()["systems/example"]
+    assert entry["kind"] == "draft" and entry["notes"] == [] and "read 2 times" in entry["why"][0]
+    entry["since"] = "2026-01-01 00:00"
+    verify.save({"systems/example": entry})
+    assert verify.due() == {}                                         # waits for the daily run, not --due
+    w.append_log("steward", "verify systems/example: no source for the port, left draft")
+    assert verify.reconcile() == {}                                   # checked and left draft: off the list
+    assert verify.settled_unchanged("systems/example")
+    assert verify.add_drafts() == []                                  # and stays off while the page is unchanged
+    path.write_text(path.read_text().replace("Listens on", "Now listens on"))
+    assert not verify.settled_unchanged("systems/example")
+    assert verify.add_drafts() == ["systems/example"]                # changed since: back on the list
+    verify.add("systems/example", ["n2"], "nothing checkable")        # the pipeline changed it from a note:
+    assert "kind" not in verify.load()["systems/example"]             # an ordinary entry, due for --due again
+
+
+def test_drafts_on_the_list_can_be_switched_off(wiki):
+    from just_wiki import verify
+    toml = (wiki / "wiki.toml").read_text()
+    (wiki / "wiki.toml").write_text(toml + "\n[steward.verify]\ndrafts_min_reads = 0\n")
+    w._cfg["root"] = None
+    path = wiki / "systems/example.md"
+    meta, body = w.split(path.read_text())
+    path.write_text(w.dump({**meta, "status": "draft"}, body))
+    read_page(wiki, "systems/example", 5)
+    assert verify.add_drafts() == []

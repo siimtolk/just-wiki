@@ -13,15 +13,24 @@ An entry leaves the list when the agent logged `verify <page>` after it was list
 listed and is `verified` again. An entry the agent tried but could not settle waits RETRY_HOURS before it is due
 again, so `--due` does not restart the agent on it every few minutes. Every change to the list is locked.
 
+Drafts agents rely on join the list too (add_drafts): a `draft` page read at least `drafts_min_reads` times in the last
+`drafts_days` days. Nothing else ever returns to a draft (the stale check only covers verified pages, and the list
+above only pages the pipeline changed), so a page agents read every day could stay unchecked for good. These entries
+wait for the daily run, not `--due`. A draft the agent checked and left draft (it logged `verify <page>`) is
+remembered by its content (logs/unchecked-settled.json) and comes back only after the page changes.
+
   [steward.verify]
   enabled = true            # false: no checks, no list (e.g. a replay of another wiki's history)
   checks = ["paths", "units"]
   commands = []
   max_wait_min = 60         # an unchecked page this old makes the agent check run now (just-wiki steward --due)
   per_run = 10              # pages the agent re-checks per run
+  drafts_min_reads = 2      # a draft read this often in drafts_days joins the list (0: off)
+  drafts_days = 14
 """
 import fcntl
 import hashlib
+import collections
 import json
 import re
 import subprocess
@@ -34,7 +43,8 @@ from . import store as w
 
 PATH = re.compile(r"(?<![\w.:/-])(/(?:[\w.@+-]+/)*[\w.@+-]+/?)")
 UNIT = re.compile(r"\b([\w@.-]+\.(?:service|timer|socket|path))\b")
-DEFAULTS = {"enabled": True, "checks": ["paths", "units"], "commands": [], "max_wait_min": 60, "per_run": 10}
+DEFAULTS = {"enabled": True, "checks": ["paths", "units"], "commands": [], "max_wait_min": 60, "per_run": 10,
+            "drafts_min_reads": 2, "drafts_days": 14}
 RETRY_HOURS = 24
 SKIP_PATHS = ("/v1/", "/mcp", "/api/", "/health", "/status", "/send", "/chat/")      # URL paths, not files
 
@@ -126,6 +136,65 @@ def save(entries):
     tmp.replace(_file())
 
 
+def _settled_file():
+    return w.ROOT / "logs" / "unchecked-settled.json"
+
+
+def load_settled():
+    """{page id: content hash} of drafts the agent checked and left draft: off the list until the page changes."""
+    try:
+        return json.loads(_settled_file().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def settled_unchanged(pid):
+    """The agent checked this draft and could not settle it, and the page has not changed since."""
+    h = load_settled().get(pid)
+    return bool(h) and h == page_hash(pid)
+
+
+def often_read_drafts():
+    """[(page id, reads)] of `draft` pages read at least drafts_min_reads times in the last drafts_days, most read first."""
+    from . import usage
+    s = settings()
+    if not int(s["drafts_min_reads"]):
+        return []
+    reads = collections.Counter(r["page"] for r in usage.records(int(s["drafts_days"]))
+                                if r.get("tool") == "read_page" and r.get("outcome") in ("ok", "clipped", "outline")
+                                and r.get("page"))
+    out = []
+    for pid, n in reads.most_common():
+        if n < int(s["drafts_min_reads"]):
+            break
+        path = w.resolve(pid)
+        if path and w.split(path.read_text(encoding="utf-8"))[0].get("status") == "draft":
+            out.append((pid, n))
+    return out
+
+
+def add_drafts():
+    """Put the drafts agents rely on on the list (see the module doc). Returns the page ids added."""
+    if not settings()["enabled"]:
+        return []
+    drafts = often_read_drafts()
+    if not drafts:
+        return []
+    added = []
+    with locked():
+        entries, settled = load(), load_settled()
+        for pid, n in drafts:
+            h = page_hash(pid)
+            if pid in entries or settled.get(pid) == h:
+                continue
+            entries[pid] = {"since": w.now(), "notes": [], "hash": h, "kind": "draft",
+                            "why": [f"draft, read {n} times in {settings()['drafts_days']} days"]}
+            added.append(pid)
+        if added:
+            save(entries)
+    return added
+
+
 def page_hash(pid):
     path = w.resolve(pid)
     return hashlib.sha1(path.read_bytes()).hexdigest()[:12] if path else ""
@@ -139,6 +208,7 @@ def add(page_id, note_ids, why):
         e["why"] = (e["why"] + [why])[-5:]
         e["hash"] = page_hash(page_id)            # the page as it was when listed (after the pipeline's write)
         e.pop("tried", None)                      # new reasons: due again
+        e.pop("kind", None)                       # a listed draft the pipeline changed: an ordinary entry now
         save(entries)
 
 
@@ -166,7 +236,7 @@ def reconcile():
     """Drop entries that are settled (the agent logged `verify <page>` after the entry, or the page changed since it
     was listed and is verified) or whose page is gone. Returns what is left."""
     with locked():
-        entries, keep = load(), {}
+        entries, keep, settled = load(), {}, None
         for pid, e in entries.items():
             path = w.resolve(pid)
             if not path:
@@ -174,10 +244,17 @@ def reconcile():
             meta = w.split(path.read_text(encoding="utf-8"))[0]
             changed = page_hash(pid) != e.get("hash")
             if _verified_by_log(pid, e["since"]) or (changed and meta.get("status") == "verified"):
+                if meta.get("status") == "draft":       # checked, still draft: not again until the page changes
+                    settled = settled if settled is not None else load_settled()
+                    settled[pid] = page_hash(pid)
                 continue
             keep[pid] = e
         if keep != entries:
             save(keep)
+        if settled is not None:
+            tmp = _settled_file().with_suffix(".tmp")
+            tmp.write_text(json.dumps(settled, indent=1, ensure_ascii=False) + "\n")
+            tmp.replace(_settled_file())
         return keep
 
 
@@ -190,7 +267,8 @@ def due():
     limit = float(settings()["max_wait_min"]) * 60
     now = datetime.strptime(w.now(), "%Y-%m-%d %H:%M")
     return {pid: e for pid, e in reconcile().items()
-            if _age(e["since"], now) >= limit and (not e.get("tried") or _age(e["tried"], now) >= RETRY_HOURS * 3600)}
+            if e.get("kind") != "draft" and _age(e["since"], now) >= limit
+            and (not e.get("tried") or _age(e["tried"], now) >= RETRY_HOURS * 3600)}
 
 
 def backlog_warnings():
