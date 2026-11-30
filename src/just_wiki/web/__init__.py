@@ -1156,15 +1156,21 @@ def brief_view(pages, tok="", flash=""):
     html_ = panel_html({"title": "Brief", "sections": sections[:1]})
     if flash:
         html_ = html_.replace("</h1>", "</h1>" + notice(flash), 1)
-    html_ += ("<section class='panel'><h2>Cap and rebuild</h2><p class='meta'>Over the cap the least-used facts are left out "
-              "(the pinned sections never). The brief is rebuilt by the nightly run; rebuild it now after a change. Recounting "
-              "agent use reads the session archive again (up to a minute); otherwise the day's count is reused.</p>"
-              f"<form method='post' action='/_brief/cap' class='row'><input type='hidden' name='t' value='{tok}'>"
-              f"<label>Cap <input name='max_tokens' type='number' min='0' max='50000' step='100' value='{max_t or 0}' "
-              "style='width:8em'> tokens</label><button>Save the cap and rebuild</button></form>"
-              f"<form method='post' action='/_brief/refresh' class='row'><input type='hidden' name='t' value='{tok}'>"
-              "<label><input type='checkbox' name='recount' value='1'> recount agent use</label>"
-              "<button class='alt'>Rebuild now</button></form></section>")
+    now = f"{toks:,} of {max_t:,} now" if max_t else f"off: {len(text):,} of {max_c:,} characters"
+    html_ += (
+        "<section class='panel briefctl'>"
+        f"<form method='post' action='/_brief/cap' class='bc-group'><input type='hidden' name='t' value='{tok}'>"
+        f"<div class='bc-head'><label class='lbl' for='bc-cap'>Token cap</label><span class='hint'>{e(now)}</span></div>"
+        "<div class='bc-row'><span class='suffix'>"
+        f"<input id='bc-cap' name='max_tokens' type='number' min='0' max='50000' step='100' value='{max_t or 0}'>"
+        "<span>tokens</span></span><button class='alt'>Save</button></div>"
+        "<p class='hint'>Over it, the least-used facts are left out. Pinned sections stay. 0 = no token cap.</p></form>"
+        f"<form method='post' action='/_brief/refresh' class='bc-group'><input type='hidden' name='t' value='{tok}'>"
+        "<div class='bc-head'><span class='lbl'>Rebuild</span><span class='hint'>automatic every 15 minutes</span></div>"
+        "<div class='bc-row'><button>Rebuild now</button>"
+        "<label class='opt'><input type='checkbox' name='recount' value='1'> recount agent use</label></div>"
+        "<p class='hint'>Recounting reads the session archive again (up to a minute).</p></form>"
+        "</section>")
     html_ += f"<section class='panel'><details class='fold' open><summary><h2>The brief</h2></summary><div class='brief'>{body}</div></details></section>"
     rest = panel_html({"sections": sections[1:]})
     return html_ + rest[rest.index("</h1>") + 5:]
