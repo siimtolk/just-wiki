@@ -563,3 +563,17 @@ def test_brief_cap_set_from_the_web_ui_and_refresh(tmp_path, monkeypatch):
     assert brief.set_cap("12", "sam")[0] is False and brief.set_cap("lots", "sam")[0] is False
     ok, msg = brief.refresh(recount=True)
     assert ok and "written to" in msg
+
+
+def test_brief_lookups_can_be_left_out(tmp_path, monkeypatch):
+    root = tmp_path / "w"
+    setup.init(str(root))
+    monkeypatch.chdir(root)
+    toml = (root / "wiki.toml").read_text().replace("max_chars = 9000", "max_chars = 9000\nlookups = false", 1)
+    (root / "wiki.toml").write_text(toml)
+    w.set_root(root)
+    (root / "logs").mkdir(exist_ok=True)
+    (root / "logs/usage.jsonl").write_text('{"ts": "2999-01-01 00:00", "tool": "search", "query": "x"}\n')
+    st = {}
+    brief.build(lambda s: None, st)
+    assert st["lookups_counted"] is False and all(f["lookups"] is None for f in st["facts"])

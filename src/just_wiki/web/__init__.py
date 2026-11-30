@@ -1133,15 +1133,16 @@ def brief_view(pages, tok="", flash=""):
 
     def rows(xs):
         return [[{"text": x["text"][2:].strip()[:160]}, x["section"],
-                 "—" if x.get("uses") is None else x["uses"], x.get("lookups") or 0,
+                 "—" if x.get("uses") is None else x["uses"], "—" if x.get("lookups") is None else x["lookups"],
                  {"text": "pinned" if x["pinned"] else "in" if x["kept"] else "left out",
                   "tag": "" if x["pinned"] else "ok" if x["kept"] else "warn"}] for x in xs]
     score = lambda x: (x.get("uses") or 0) + (x.get("lookups") or 0)  # noqa: E731
     cols = ["Fact", "Section", "Sessions", "Lookups", "Status"]
     days = st.get("usage_days", c["usage_days"])
     how = (f"Score = agent sessions that named the fact (its own words or tool calls, last {days} days"
-           + (f", counted {st['usage_from']}" if st.get("usage_from") else ", no usage_command set") + ") + wiki searches and "
-           "reads that asked for it. Over the cap, the lowest-scored unpinned facts are left out, the later one first on a tie.")
+           + (f", counted {st['usage_from']}" if st.get("usage_from") else ", no usage_command set") + ")" + (" + wiki searches and reads that asked for it" if st.get("lookups_counted", True) else
+                   "; wiki lookups not counted separately ([brief] lookups = false)")
+           + ". Over the cap, the lowest-scored unpinned facts are left out, the later one first on a tie.")
     if out_:
         sections.append({"heading": f"Left out ({len(out_)})", "text": how,
                          "table": {"columns": cols, "rows": rows(sorted(out_, key=score, reverse=True))}})

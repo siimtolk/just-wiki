@@ -16,8 +16,9 @@ The cap: max_tokens (estimated as characters / chars_per_token; measure it once 
 max_chars. Over the cap the brief is curated, not failed: in every section not listed in `pinned` (by heading), each
 top-level list item is one fact, scored by how much agents used it over the last usage_days: sessions where an agent's
 own words or tool calls named it (`usage_command`, optional) plus wiki searches and reads that asked for it
-(logs/usage.jsonl). The lowest-scored facts go first (ties: the later one), and the section says how many more the wiki
-has. It fails only when the pinned sections alone are over the cap. What was kept and dropped, with the scores, is in
+(logs/usage.jsonl; `lookups = false` leaves these out, e.g. when tests search the wiki and usage_command already
+counts the wiki searches of real sessions). The lowest-scored facts go first (ties: the later one), and the
+section says how many more the wiki has. It fails only when the pinned sections alone are over the cap. What was kept and dropped, with the scores, is in
 logs/brief.json (the Brief tab of the web UI, `just-wiki brief --stats`).
 
 usage_command gets {"days": N, "items": [{"id", "keys"}]} as JSON on stdin and prints {"<id>": sessions} as JSON. Its
@@ -247,9 +248,11 @@ def build(out=print, stats=None):
     items = facts(parts, c)
     drop = set()
     uses, uses_when = agent_uses(items, c, out)       # always: the stats show every fact's score, cut or not
-    looks = lookups(items, int(c["usage_days"]))
+    count_looks = bool(c.get("lookups", True))
+    looks = lookups(items, int(c["usage_days"])) if count_looks else {}
     for i in items:
-        i["uses"], i["lookups"] = (uses.get(i["id"], 0) if uses_when else None), looks.get(i["id"], 0)
+        i["uses"] = uses.get(i["id"], 0) if uses_when else None
+        i["lookups"] = looks.get(i["id"], 0) if count_looks else None
     if len(full) > max_c:
         order = sorted((p for p in enumerate(items) if not p[1]["pinned"]),
                        key=lambda p: ((p[1]["uses"] or 0) + p[1]["lookups"], -p[0]))
@@ -275,6 +278,7 @@ def build(out=print, stats=None):
         stats.update({"chars": len(text), "tokens": tokens(text, c), "max_tokens": max_t, "max_chars": max_c,
                       "chars_per_token": float(c["chars_per_token"]), "full_chars": len(full),
                       "full_tokens": tokens(full, c), "usage_days": int(c["usage_days"]), "usage_from": uses_when,
+                      "lookups_counted": count_looks,
                       "curated": bool(drop), "sections": sizes,
                       "facts": [{**{k: i[k] for k in ("id", "section", "text", "keys", "pinned")},
                                  "uses": i.get("uses"), "lookups": i.get("lookups"), "kept": i["id"] not in drop}
@@ -320,7 +324,7 @@ def stats_text(st):
                  f"{sum(not f['kept'] for f in st['facts'])} facts dropped" if st.get("curated") else "nothing dropped")]
     for f in sorted(st.get("facts", []), key=lambda f: (f["pinned"], f["kept"], (f["uses"] or 0) + (f["lookups"] or 0))):
         mark = "pinned" if f["pinned"] else "kept" if f["kept"] else "DROPPED"
-        score = f"uses {'-' if f['uses'] is None else f['uses']:>3} lookups {f['lookups'] or 0:3}  "
+        score = f"uses {'-' if f['uses'] is None else f['uses']:>3} lookups {'-' if f['lookups'] is None else f['lookups']:>3}  "
         lines.append(f"  {mark:7} {score}{f['section'][:18]:18} {f['text'][2:90]}")
     return "\n".join(lines)
 
