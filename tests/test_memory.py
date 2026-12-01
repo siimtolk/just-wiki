@@ -145,33 +145,54 @@ def llm_on(mem, monkeypatch):
     FakeLLM.calls = []
 
 
-def test_audit_verdicts_are_stable_until_the_entry_changes(mem, monkeypatch):
+def test_audit_asks_again_only_when_the_entry_or_its_wiki_text_changes(mem, monkeypatch):
     llm_on(mem, monkeypatch)
     (mem / "notes/n.md").write_text("The example service web view listens somewhere and the unit starts it with files.\n")
     first = audit.run(out=lambda x: None)
     n = len(FakeLLM.calls)
     assert n >= 1 and any(f["verdict"] == "contradicts" and len(f["id"]) == 8 for f in first)
-    page = mem / "wiki/topics/demo.md"
-    page.write_text(page.read_text() + "\nAn edit to the page.\n")         # a page edit does not re-ask
     state.reset()
-    again = audit.run(out=lambda x: None)
+    again = audit.run(out=lambda x: None)                                 # nothing changed: nothing asked
     assert len(FakeLLM.calls) == n and [f["id"] for f in again] == [f["id"] for f in first]
+    page = mem / "wiki/topics/demo.md"
+    page.write_text(page.read_text() + "\n## Unrelated\n\nNothing else to add.\n")   # an edit elsewhere on the page
+    state.reset()
+    audit.run(out=lambda x: None)
+    assert len(FakeLLM.calls) == n
+    page.write_text(page.read_text().replace("listens on 192.0.2.5:8094", "listens on 192.0.2.9:8094"))   # the matched text
+    state.reset()
+    audit.run(out=lambda x: None)
+    assert len(FakeLLM.calls) > n
+    m = len(FakeLLM.calls)
     (mem / "notes/n.md").write_text("The example service web view listens elsewhere and the unit starts it with files.\n")
     audit.run(out=lambda x: None)
-    assert len(FakeLLM.calls) == n + 1                                   # the changed entry is judged again
+    assert len(FakeLLM.calls) == m + 1                                   # the changed entry is judged again
 
 
-def test_old_verdicts_are_asked_again(mem, monkeypatch):
+def test_a_verdict_without_a_basis_is_asked_again(mem, monkeypatch):
     llm_on(mem, monkeypatch)
     (mem / "notes/n.md").write_text("The example service web view listens somewhere and the unit starts it with files.\n")
     audit.run(out=lambda x: None)
     n = len(FakeLLM.calls)
     v = json.loads(state.verdicts_file().read_text())
     for x in v.values():
-        x["at"] = "2020-01-01"
+        x.pop("basis", None)                                              # a verdict from before change-only checks
     state.verdicts_file().write_text(json.dumps(v))
     audit.run(out=lambda x: None)
     assert len(FakeLLM.calls) > n
+
+
+def test_the_model_sees_the_matching_section_and_disagreements(mem, monkeypatch):
+    llm_on(mem, monkeypatch)
+    page = mem / "wiki/topics/demo.md"
+    page.write_text(page.read_text() + "\n## Disagreements & open questions\n\n- The port may move in 2027.\n"
+                    "\n## Unrelated\n\nNothing else to add.\n")
+    (mem / "notes/n.md").write_text("The example service web view listens somewhere and the unit starts it with files.\n")
+    found = audit.run(out=lambda x: None)
+    asked = next(c for c in FakeLLM.calls if "listens somewhere" in c)
+    assert "192.0.2.5:8094" in asked and "The port may move" in asked and "Nothing else to add" not in asked
+    f = next(f for f in found if f["where"] == "other n.md")
+    assert "The port may move" in f["context"]
 
 
 def test_ignore_silences_a_finding(mem, monkeypatch, capsys):

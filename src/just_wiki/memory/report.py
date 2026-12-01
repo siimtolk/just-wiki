@@ -101,7 +101,7 @@ def build():
                       datetime.fromtimestamp(d.path.stat().st_mtime).strftime("%d.%m"), [link(p, p) for p in ptrs] or ""])
     sections.append({"heading": f"Memories ({len(docs)})",
                      "text": "Every memory file or entry the sources list. Check: the pattern scan and the audit's last verdict "
-                             f"(asked again when the entry changes or after {cfg.get('recheck_days', 14)} days). Wiki: the pages it points to.",
+                             "(asked again when the entry or the wiki text it was judged against changes). Wiki: the pages it points to.",
                      "table": {"columns": ["Agent", "Memory", "Starts with", "Check", "Changed", "Wiki"], "rows": irows}})
 
     own = {str(p.get("name")) for p in cfg.get("patterns") or []}

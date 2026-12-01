@@ -154,7 +154,7 @@ def run(out=print):
         if u is None:                                    # changed or gone: the next audit judges it again
             out(f"memory fix: {f['where']} changed since the audit; skipped")
             continue
-        shown = "\n\n".join(f"[{p}]\n{page_texts.get(p, '')[:3000]}" for p in f.get("pages", [])) or "(none)"
+        shown = f.get("context") or "\n\n".join(f"[{p}]\n{page_texts.get(p, '')[:3000]}" for p in f.get("pages", [])) or "(none)"
         r, issues = {}, []
         for _attempt in range(2):
             ask = PROMPT.format(where=f["where"], entry=u.text[:3000], verdict=f["verdict"], reason=f["reason"],

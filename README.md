@@ -192,7 +192,6 @@ just-wiki memory ignore 1a2b3c4d "on purpose"      # silence one audit finding u
 enabled = true
 presets = ["network", "paths"]  # network (addresses, ports), paths (path_prefixes), chat-ids, models (model_names)
 path_prefixes = ["/srv/"]
-recheck_days = 14               # an unchanged entry is judged again after this many days
 [[memory.sources]]
 agent = "hermes"
 kind = "hermes"                 # claude-code | hermes | markdown-dir | file
@@ -204,9 +203,10 @@ regex = '\b[\w@-]+\.(?:service|timer|path)\b'
 
 - **Scan** (lint, no LLM): every memory line holding a preset or own pattern is a warning, also when it already points
   to the wiki: the copied value can still drift.
-- **Audit** (nightly, `[memory.llm]` or `[steward.llm]`): each memory document is compared with the three pages that share
-  most of its words. A verdict is kept until the entry changes or is `recheck_days` old, so edits to pages do not make
-  findings come and go. Each finding has an id for `memory ignore`. Memory text leaves the machine only if you point the
+- **Audit** (nightly, `[memory.llm]` or `[steward.llm]`): each memory document is compared with the sections of up to
+  three pages that match it in the search index, plus their Disagreements sections. Only changes are checked: a verdict
+  is asked again when the entry changes or that wiki text changes, so a quiet night asks nothing and a changed fact is
+  checked the next night. Each finding has an id for `memory ignore`. Memory text leaves the machine only if you point the
   LLM there.
 - **Visible.** The Memory tab shows the patterns, what holds a fact now, the audit's findings and each memory with its
   wiki links. `just-wiki memory report | line` print the same as text. The nightly run includes the audit when

@@ -49,7 +49,7 @@ DEFAULTS = {
     "pages": {"types": SETUP_PAGES},
     # Optional: report setup facts and stale claims in agents' own memory files (see just_wiki/memory/__init__.py)
     "memory": {"enabled": False, "nightly": True, "sources": [], "presets": ["network"], "path_prefixes": [],
-               "model_names": [], "patterns": [], "audit": True, "recheck_days": 14, "llm": {}},
+               "model_names": [], "patterns": [], "audit": True, "llm": {}},
 }
 
 

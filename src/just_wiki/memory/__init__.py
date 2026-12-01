@@ -12,7 +12,6 @@ backs the file up first). Off unless [memory] enabled.
   nightly = true                  # the nightly run does the audit (false: you schedule `memory nightly`)
   presets = ["network", "paths"]  # network, paths, chat-ids, models; see patterns.py
   path_prefixes = ["/srv/"]       # for "paths"
-  recheck_days = 14               # an unchanged entry's verdict is asked again after this many days
   fix = true                      # the steward run settles audit findings (default false: report only)
   [[memory.sources]]
   agent = "claude"
@@ -114,7 +113,7 @@ def main(args):
     if cmd == "status":
         mode = "the steward fixes findings" if c.get("fix") else "report only"
         print(f"memory: {'on' if state.enabled() else 'off'}, {mode}, presets {c['presets']}, "
-              f"audit {'on' if c.get('audit', True) else 'off'} (recheck {c.get('recheck_days', 14)} days)")
+              f"audit {'on' if c.get('audit', True) else 'off'} (asks only on changes)")
         for s in scan.all_sources():
             print(f"  source {s.agent} ({s.kind}): {len(s.files())} file(s), {len(s.units())} unit(s) at {s.pattern}")
         print(f"  audit verdicts kept: {len(state.read_json(state.verdicts_file(), {}))}, "
