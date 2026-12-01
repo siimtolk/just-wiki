@@ -54,7 +54,8 @@ def check(force=False, out=print):
     f.write_text(json.dumps({"started": w.now(), "pid": os.getpid(), "running": True, "all": force}) + "\n")
     rc, said = 0, []
     try:
-        found = audit.run(out=lambda x: (said.append(x), out(x)), force=force)
+        found = audit.run(out=lambda x: (said.append(x), out(x)), force=force,
+                          trigger="manual-all" if force else "manual")
         if found and state.cfg().get("fix"):
             rc = 1 if fix.run(out=lambda x: (said.append(x), out(x))) else 0
     except Exception as e:  # noqa: BLE001 - keep the state file honest

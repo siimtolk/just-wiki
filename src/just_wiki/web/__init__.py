@@ -1102,8 +1102,13 @@ def memory_view(tok="", flash=""):
                 return ""
             return (f" <form method='post' action='/_memory/restore' class='inline'><input type='hidden' name='t' value='{tok}'>"
                     f"<input type='hidden' name='id' value='{e(i['id'])}'><button class='link'>restore</button></form>")
+        def note(i):
+            if not i.get("note"):
+                return ""
+            about = f", about <a href='/{e(i['note_page'])}'>{e(i['note_page'])}</a>" if i.get("note_page") else ""
+            return f" Correction note sent: <code>{e(i['note'])}</code>{about} (the steward merges it or says why not)."
         items = "".join(f"<div class='q'><div class='qhead'><span class='tag ok'>{e(i['tag'])}</span> <b>{e(i['title'])}</b>"
-                        f"{undo(i)}</div><div class='qtext'>{e(i['text'])}</div></div>" for i in ch.get("items", []))
+                        f"{undo(i)}</div><div class='qtext'>{e(i['text'])}{note(i)}</div></div>" for i in ch.get("items", []))
         out.append(f"<section class='panel'><h2>{e(ch['heading'])}</h2><p class='id'>{e(ch['text'])}</p>{items}</section>")
     if data["ignored"]:
         rows = "".join(

@@ -458,3 +458,37 @@ def test_check_now_route_starts_a_check(mem, monkeypatch):
         assert c.req("/_memory/check", {"t": "bad"})[0] == 403
     finally:
         c.close()
+
+
+def test_every_check_and_fix_is_logged_for_analysis(mem, monkeypatch):
+    llm_on(mem, monkeypatch)
+    n = mem / "notes/n.md"
+    n.write_text("The example service web view listens somewhere and the unit starts it with files.\n")
+    assert memory.main(["check"]) == 0
+    first = state.read_checks()[-1]
+    assert first["trigger"] == "manual" and first["asked"] >= 1 and first["ids"]
+    ask = next(a for a in first["asks"] if a["where"] == "other n.md")
+    assert ask["why"] == "new or edited entry" and ask["pages"] == ["topics/demo"] and ask["verdict"] == "contradicts"
+    audit.run(out=lambda x: None)                                         # nightly, nothing changed
+    quiet = state.read_checks()[-1]
+    assert quiet["trigger"] == "nightly" and quiet["asked"] == 0 and quiet["added"] == [] == quiet["removed"]
+    n.write_text("The example service web view listens elsewhere and the unit starts it with files.\n")
+    audit.run(out=lambda x: None)
+    edited = state.read_checks()[-1]
+    assert len(edited["added"]) == 1 == len(edited["removed"]) and edited["removed"][0]["where"] == "other n.md"
+    page = web.memory_view("t")
+    assert "History (last 30 days)" in page and "Check now" in page and "memories asked" in page
+
+
+def test_a_wiki_correction_is_logged_and_linked(mem, monkeypatch):
+    from just_wiki.memory import fix
+    fix_on(mem, monkeypatch, ['{"action": "wiki_wrong", "note": "The page is out of date: the port moved.", "why": "memory is right"}'],
+           HERMES_ENTRY, "hermes MEMORY.md #2")
+    assert fix.run(out=lambda *_: None) == 0
+    entry = state.read_json(fix.fixes_file(), [])[-1]
+    assert entry["action"] == "wiki_wrong" and entry["note"].startswith("inbox/steward/")
+    assert (mem / "wiki" / (entry["note"] + ".md")).exists()
+    line = state.read_checks()[-1]
+    assert line["trigger"] == "fix" and line["fixed"] == {"wiki_wrong": 1} and line["left"] == 0
+    page = web.memory_view("t")
+    assert entry["note"] in page and "href='/topics/demo'" in page and "steward fix" in page

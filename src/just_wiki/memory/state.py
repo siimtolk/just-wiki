@@ -23,6 +23,25 @@ def removed_keys():
     return [k for k in REMOVED if k in cfg()]     # the defaults no longer hold them, so any is the user's
 
 
+def checks_file():
+    """One JSON line per memory check and per steward fix (append-only, kept for analysis)."""
+    return logs() / "memory-checks.jsonl"
+
+
+def append_check(rec):
+    with open(checks_file(), "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def read_checks(since=""):
+    """The logged checks and fixes on or after `since` (YYYY-MM-DD), oldest first."""
+    try:
+        rows = [json.loads(x) for x in checks_file().read_text(encoding="utf-8").splitlines() if x.strip()]
+    except OSError:
+        return []
+    return [r for r in rows if str(r.get("at", ""))[:10] >= since]
+
+
 def logs():
     d = w.ROOT / "logs"
     d.mkdir(exist_ok=True)

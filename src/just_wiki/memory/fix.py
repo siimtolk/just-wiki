@@ -148,7 +148,7 @@ def run(out=print):
     page_texts = state.page_texts()
     page_ids = [p for p in page_texts if not p.startswith("inbox")]
     log = state.read_json(fixes_file(), [])
-    left = []
+    left, done = [], {}
     for f in found:
         u = find_unit(f["id"])
         if u is None:                                    # changed or gone: the next audit judges it again
@@ -188,6 +188,7 @@ def run(out=print):
                                        [f"memory {f['where']}"], topic=(f.get("pages") or [""])[0])
                 audit.ignore(f["id"], f"steward: wiki is the wrong side ({msg})", out=lambda *_: None)
                 saved = None
+                r["note_id"] = re.sub(r"^Saved as (\S+?)\.? .*$", r"\1", msg, flags=re.S) if ok else ""
             else:
                 left.append(f)
                 out(f"memory fix: {f['where']} left for a person ({'; '.join(issues) or action or 'no answer'})")
@@ -200,9 +201,12 @@ def run(out=print):
         w.append_log("memory", line)
         log.append({"at": w.now(), "id": f["id"], "where": f["where"], "path": str(u.path), "action": action, "why": why,
                     "backup": str(saved) if saved else None, "old": u.text[:1500],
-                    "new": str(r.get("entry") or "")[:1500] if action == "fix" else None})
+                    "new": str(r.get("entry") or "")[:1500] if action == "fix" else None,
+                    **({"note": r["note_id"], "note_page": (f.get("pages") or [""])[0]} if r.get("note_id") else {})})
+        done[action] = done.get(action, 0) + 1
         out(f"memory fix: {line}")
     state.write_json(fixes_file(), log[-200:])
+    state.append_check({"at": w.now(), "trigger": "fix", "findings": len(found), "fixed": done, "left": len(left)})
     data["findings"] = [x for x in data.get("findings", []) if x in left]
     state.write_json(state.audit_file(), data)
     return len(left)

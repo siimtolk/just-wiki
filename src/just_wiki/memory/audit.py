@@ -110,11 +110,14 @@ def pending(docs=None):
     return out
 
 
-def run(out=print, ask=True, force=False):
+def run(out=print, ask=True, force=False, trigger="nightly"):
     """Judge the memories; ask=False only rebuilds the findings from the kept verdicts (no model calls). force=True
     asks again about every memory a wiki page covers, changed or not (up to MAX_CALLS)."""
+    import time
+    t0 = time.time()
     state.reset()
     old = state.read_json(state.verdicts_file(), {})
+    asks, now, where_of, down = [], set(), {}, False
     ignored = state.read_json(state.ignore_file(), {})
     today = date.today()
     c = scan.llm_config() if ask else None
@@ -127,6 +130,8 @@ def run(out=print, ask=True, force=False):
         for u in s.documents():
             eid = entry_id(u.text)
             where = f"{u.agent} {u.label}"
+            now.add(eid)
+            where_of[eid] = where
             v = old.get(eid)
             cands = candidates(u.text)
             base = basis(cands)
@@ -134,6 +139,9 @@ def run(out=print, ask=True, force=False):
             if (force or v is None or v.get("basis") != base) and llm and calls < MAX_CALLS:
                 if cands:
                     calls += 1
+                    why = ("new or edited entry" if v is None else "wiki text changed" if v.get("basis") != base
+                           else "every memory")
+                    was = v.get("verdict") if v else None
                     try:
                         verdict, reason = parse(llm.chat("You judge memory entries against the wiki.",
                                                          PROMPT.format(entry=u.text[:1500], pages=shown), kind="memory"))
@@ -141,7 +149,10 @@ def run(out=print, ask=True, force=False):
                         out(f"memory audit: the LLM is unavailable ({type(e).__name__}); stopping")
                         llm = None
                         verdict = None
+                        down = True
                     if verdict:
+                        asks.append({"id": eid, "where": where, "why": why, "pages": [p for p, _ in cands],
+                                     "verdict": verdict, "was": was, "reason": reason})
                         v = {"verdict": verdict, "reason": reason, "pages": [p for p, _ in cands], "basis": base,
                              "at": today.isoformat()}
                 else:
@@ -154,6 +165,15 @@ def run(out=print, ask=True, force=False):
                 findings.append({"id": eid, "where": where, "verdict": v["verdict"], "reason": v["reason"],
                                  "pages": v.get("pages", []), "entry": u.text[:200], "context": shown})
     state.write_json(state.verdicts_file(), verdicts)
+    if ask:
+        last = next((r for r in reversed(state.read_checks()) if "ids" in r), None)
+        before = set(last["ids"]) if last else set(old)
+        named = {**{k: v.get("where", "") for k, v in old.items()}, **where_of}
+        state.append_check({"at": w.now(), "trigger": trigger, "watched": len(now), "asked": calls,
+                            "secs": round(time.time() - t0, 1), "model_down": down or None if c else "no llm",
+                            "added": [{"id": i, "where": named.get(i, "")} for i in sorted(now - before)],
+                            "removed": [{"id": i, "where": named.get(i, "")} for i in sorted(before - now)],
+                            "asks": asks, "findings": len(findings), "ids": sorted(now)})
     prev = state.read_json(state.audit_file(), {})
     state.write_json(state.audit_file(), {"at": w.now() if ask else prev.get("at", w.now()),
                                           "asked": calls if ask else prev.get("asked", 0), "findings": findings})

@@ -37,6 +37,49 @@ def check_cell(eid, where, flagged, verdicts, ignored, findings, waiting=()):
     return {"text": f"ok · {v.get('at', '')[5:]}", "tag": "ok"}
 
 
+TRIGGER = {"nightly": "nightly", "manual": "Check now", "manual-all": "Check now, every memory", "fix": "steward fix"}
+
+
+def history(ignored, days=30):
+    """The last `days` of logs/memory-checks.jsonl: totals as tiles and one row per run, newest first."""
+    since = _days_ago(days)
+    rows = state.read_checks(since)
+    checks = [r for r in rows if r.get("trigger") != "fix"]
+    fixes = [r for r in rows if r.get("trigger") == "fix"]
+    from . import fix
+    restored = [x for x in state.read_json(fix.fixes_file(), []) if str(x.get("restored", ""))[:10] >= since]
+    by_person = [v for v in ignored.values() if str(v.get("at", ""))[:10] >= since
+                 and not str(v.get("why", "")).startswith("steward")]
+    fixed = sum(sum((r.get("fixed") or {}).values()) for r in fixes)
+    table = []
+    for r in reversed(rows[-60:]):
+        if r.get("trigger") == "fix":
+            what = ", ".join(f"{n} {a}" for a, n in (r.get("fixed") or {}).items()) or "nothing settled"
+            table.append([r["at"][:16], TRIGGER["fix"], "", "", "", str(r.get("findings", "")),
+                          what + (f", {r['left']} left" if r.get("left") else "")])
+        else:
+            ch = len(r.get("added") or []) + len(r.get("removed") or [])
+            why = sorted({a["why"] for a in r.get("asks") or []})
+            table.append([r["at"][:16], TRIGGER.get(r.get("trigger"), r.get("trigger", "")), str(r.get("watched", "")),
+                          f"+{len(r.get('added') or [])} −{len(r.get('removed') or [])}" if ch else "",
+                          f"{r.get('asked', 0)}" + (f" ({', '.join(why)})" if why else "")
+                          + (" · model down" if r.get("model_down") is True else ""),
+                          str(r.get("findings", "")), ""])
+    return {"heading": f"History (last {days} days)", "fold": True,
+            "text": "Every check and every steward fix, from logs/memory-checks.jsonl (kept for good, one JSON line a run, "
+                    "with each memory asked about, why, the pages and the verdict). Entries: memories that appeared (+) or "
+                    "went away (−) since the run before; an edited memory counts as both.",
+            "stats": [tile("checks", len(checks), "nightly and Check now"),
+                      tile("memories asked", sum(r.get("asked", 0) for r in checks), "new, edited, or wiki text changed"),
+                      tile("findings", sum(r.get("findings", 0) for r in checks), "contradicts or stale, per check",
+                           "warn" if any(r.get("findings") for r in checks) else "ok"),
+                      tile("settled", fixed, "by the steward's fix"),
+                      tile("restored", len(restored), "fixes undone: a bad fix", "warn" if restored else ""),
+                      tile("ignored by a person", len(by_person), "findings judged wrong", "warn" if by_person else "")],
+            "table": {"columns": ["When", "Run", "Watched", "Entries", "Asked", "Findings", "Settled"], "rows": table}
+            if table else None}
+
+
 def build():
     """The Memory tab. Besides the panel sections it returns the raw hits, findings and ignored list, which the web UI
     shows with buttons (sections with a "key" are those lists, for the text view and other readers)."""
@@ -95,6 +138,7 @@ def build():
                          "text": "None yet." if not changes else "Newest first. Restore puts back the file as it was before "
                                                                  "the change (`just-wiki memory restore <id>`).",
                          "items": [{"title": f"{c['at'][:16]} · {c['id']} · {c['where']}", "id": c["id"],
+                                    "note": c.get("note", ""), "note_page": c.get("note_page", ""),
                                     "backup": bool(c.get("backup")), "restored": c.get("restored", ""),
                                     "text": c.get("why", "") + (f" — before: {c['old'][:140]} → after: {c['new'][:140]}"
                                                                 if c.get("new") else ""),
@@ -119,6 +163,8 @@ def build():
                              "the pages whose sections it was compared with. Points to: the wiki pages the memory names.",
                      "table": {"columns": ["Agent", "Memory", "Starts with", "Check", "Changed", "Checked against",
                                            "Points to"], "rows": irows}})
+
+    sections.append(history(ignored))
 
     own = {str(p.get("name")) for p in cfg.get("patterns") or []}
     sections.append({"heading": "Patterns the scan looks for", "fold": True,
