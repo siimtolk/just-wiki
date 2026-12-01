@@ -24,6 +24,8 @@ backs the file up first). Off unless [memory] enabled.
   just-wiki memory scan                 the units holding a setup fact now (exit 1 if any)
   just-wiki memory audit                memory vs. wiki: contradicts or stale (needs an LLM)
   just-wiki memory nightly              the audit (the nightly run calls this; lint does the scan)
+  just-wiki memory check [--all]        the audit now, then the fix when fix = true (the web UI's Check now);
+                                        --all asks again about every memory, not only what changed
   just-wiki memory ignore ID [why]      stop reporting an audit finding until its entry changes
   just-wiki memory unignore ID          report an ignored finding again
   just-wiki memory fix                  settle the audit findings now (the steward run does it when fix = true)
@@ -42,6 +44,38 @@ from . import audit, fix, report, scan, state
 def off(out=print):
     out("memory is off: add [memory] enabled = true and at least one [[memory.sources]] to wiki.toml (see just-wiki memory help)")
     return 0
+
+
+def check(force=False, out=print):
+    """The audit now, then the fix when [memory] fix = true: what the night and the steward run do, on demand.
+    logs/memory-check.json says whether one is running (the web UI shows it)."""
+    import os
+    f = state.logs() / "memory-check.json"
+    f.write_text(json.dumps({"started": w.now(), "pid": os.getpid(), "running": True, "all": force}) + "\n")
+    rc, said = 0, []
+    try:
+        found = audit.run(out=lambda x: (said.append(x), out(x)), force=force)
+        if found and state.cfg().get("fix"):
+            rc = 1 if fix.run(out=lambda x: (said.append(x), out(x))) else 0
+    except Exception as e:  # noqa: BLE001 - keep the state file honest
+        said.append(f"failed: {e!r}")
+        rc = 1
+    finally:
+        f.write_text(json.dumps({**json.loads(f.read_text()), "running": False, "ended": w.now(), "rc": rc,
+                                 "said": said[-6:]}) + "\n")
+    return rc
+
+
+def check_state():
+    """The last manual check (logs/memory-check.json), running=False if its process is gone."""
+    from pathlib import Path
+    try:
+        s = json.loads((state.logs() / "memory-check.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if s.get("running") and not Path(f"/proc/{s.get('pid')}").exists():
+        s["running"] = False
+    return s
 
 
 def nightly(out=print):
@@ -82,6 +116,8 @@ def main(args):
         return 0
     if cmd == "nightly":
         return nightly()
+    if cmd == "check":
+        return check(force="--all" in rest)
     if cmd == "fix":
         if not c.get("fix"):
             print("just-wiki memory fix: off ([memory] fix = true turns it on)", file=sys.stderr)

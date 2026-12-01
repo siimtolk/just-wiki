@@ -6,7 +6,8 @@ from .patterns import Patterns
 
 _pages = {}
 REMOVED = ("mode", "max_fixes", "backup_dir", "backup_days", "interval_min", "facts", "fact_folders", "fact_kinds",
-           "deny_file", "fact_exclude", "rules_files", "fallback_command")
+           "deny_file", "fact_exclude", "rules_files", "fallback_command",
+           "recheck_days")
 
 
 def cfg():

@@ -93,8 +93,26 @@ def parse(answer):
     return (v, str(d.get("reason", ""))[:300]) if v in ("ok", "contradicts", "stale") else (None, answer[:120])
 
 
-def run(out=print, ask=True):
-    """Judge the memories; ask=False only rebuilds the findings from the kept verdicts (no model calls)."""
+def pending(docs=None):
+    """{entry id: why} of the memories the next check asks about: never judged, the entry changed (a new id), or the
+    wiki text it was judged against changed. No model calls."""
+    verdicts = state.read_json(state.verdicts_file(), {})
+    out = {}
+    for u in docs if docs is not None else [d for s in scan.all_sources() for d in s.documents()]:
+        eid = entry_id(u.text)
+        v = verdicts.get(eid)
+        cands = candidates(u.text)
+        if v is None:
+            if cands:
+                out[eid] = "new or changed memory"
+        elif v.get("basis") != basis(cands) and (cands or v.get("pages")):   # no page then or now: nothing to ask
+            out[eid] = "the wiki text it was checked against changed"
+    return out
+
+
+def run(out=print, ask=True, force=False):
+    """Judge the memories; ask=False only rebuilds the findings from the kept verdicts (no model calls). force=True
+    asks again about every memory a wiki page covers, changed or not (up to MAX_CALLS)."""
     state.reset()
     old = state.read_json(state.verdicts_file(), {})
     ignored = state.read_json(state.ignore_file(), {})
@@ -113,7 +131,7 @@ def run(out=print, ask=True):
             cands = candidates(u.text)
             base = basis(cands)
             shown = "\n\n".join(f"[{pid}]\n{t}" for pid, t in cands)
-            if (v is None or v.get("basis") != base) and llm and calls < MAX_CALLS:
+            if (force or v is None or v.get("basis") != base) and llm and calls < MAX_CALLS:
                 if cands:
                     calls += 1
                     try:

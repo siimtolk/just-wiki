@@ -21,7 +21,7 @@ def link(text, page):
     return {"text": text, "href": "/" + page} if page else text
 
 
-def check_cell(eid, where, flagged, verdicts, ignored, findings):
+def check_cell(eid, where, flagged, verdicts, ignored, findings, waiting=()):
     """What the scan and the audit say about one memory, as a table cell."""
     if where in flagged:
         return {"text": "holds a setup fact", "tag": "bad"}
@@ -29,6 +29,8 @@ def check_cell(eid, where, flagged, verdicts, ignored, findings):
         return {"text": findings[eid]["verdict"], "tag": "bad"}
     if eid in ignored:
         return {"text": f"ignored: {verdicts.get(eid, {}).get('verdict', '?')}", "tag": "warn"}
+    if eid in waiting:
+        return {"text": "changed: checked next", "tag": "warn"}
     v = verdicts.get(eid)
     if not v:
         return {"text": "not checked yet", "tag": "warn"}
@@ -38,7 +40,7 @@ def check_cell(eid, where, flagged, verdicts, ignored, findings):
 def build():
     """The Memory tab. Besides the panel sections it returns the raw hits, findings and ignored list, which the web UI
     shows with buttons (sections with a "key" are those lists, for the text view and other readers)."""
-    from .audit import entry_id
+    from .audit import entry_id, pending
     state.reset()
     pats = state.patterns()
     hits = scan.scan(pats)
@@ -48,6 +50,7 @@ def build():
     verdicts = state.read_json(state.verdicts_file(), {})
     docs = [d for s in scan.all_sources() for d in s.documents()]
     flagged = {h["where"] for h in hits}
+    waiting = pending(docs)
     cfg = state.cfg()
     from . import fix
     fixing = bool(cfg.get("fix"))
@@ -55,17 +58,23 @@ def build():
     sections = [{"heading": "Overview", "stats": [
         tile("holding a fact now", len(flagged), "memories with a copied setup fact", "warn" if flagged else "ok"),
         tile("audit findings", len(findings), "contradicts or outdated by the wiki", "warn" if findings else "ok"),
+        tile("waiting for a check", len(waiting), "changed since their last check: asked tonight, or now with Check now",
+             "warn" if waiting else "ok"),
         tile("ignored", len(ignored), "findings the steward or someone chose to leave"),
         *([tile("settled by the steward", len(changes), "last 30 days: fixed, deleted, ignored or sent to the wiki")]
           if fixing else []),
         tile("memories watched", len(docs), f"{len(cfg['sources'])} source(s); last audit {audit.get('at', 'never')}")],
-        "text": ("Memory should hold how to work with you, never setup facts. Each night the local model compares every "
-                 "memory with the wiki pages that share its words. The steward run then settles each finding itself: it "
+        "text": ("Memory should hold how to work with you, never setup facts. Each night the local model checks only "
+                 "what changed: a new or edited memory, or the wiki text a memory was checked against. It finds the "
+                 "matching sections of up to three pages through the wiki's search index and says whether the memory "
+                 "contradicts them or is out of date. The steward run then settles each finding itself: it "
                  "rewrites the entry to name the wiki page instead of the value, deletes a stale one, ignores a false "
                  "alarm, or sends a correction note when the wiki is the wrong side. Code refuses a rewrite that keeps a "
                  "setup value, names no wiki page or loses the entry's instruction; every change backs up the file "
                  "first, and `just-wiki memory restore <id>` puts it back.") if fixing else
-                "Memory should hold how to work with you, never setup facts. This only reports: fix a memory by editing "
+                "Memory should hold how to work with you, never setup facts. Each night the local model checks only what "
+                "changed (a new or edited memory, or the wiki text it was checked against) against the matching wiki "
+                "sections. This only reports: fix a memory by editing "
                 "its file; nothing here rewrites one ([memory] fix = true lets the steward run settle findings)."}]
     old = state.removed_keys()
     if old:
@@ -83,11 +92,14 @@ def build():
     if fixing or changes:
         act = {"fix": "rewritten", "delete": "deleted", "ignore": "audit was wrong", "wiki_wrong": "wiki corrected"}
         sections.append({"key": "changes", "heading": f"Settled by the steward ({len(changes)}, last 30 days)",
-                         "text": "None yet." if not changes else "Newest first. Undo a change: `just-wiki memory restore <id>`.",
-                         "items": [{"title": f"{c['at'][:16]} · {c['id']} · {c['where']}",
+                         "text": "None yet." if not changes else "Newest first. Restore puts back the file as it was before "
+                                                                 "the change (`just-wiki memory restore <id>`).",
+                         "items": [{"title": f"{c['at'][:16]} · {c['id']} · {c['where']}", "id": c["id"],
+                                    "backup": bool(c.get("backup")), "restored": c.get("restored", ""),
                                     "text": c.get("why", "") + (f" — before: {c['old'][:140]} → after: {c['new'][:140]}"
                                                                 if c.get("new") else ""),
-                                    "tag": act.get(c["action"], c["action"])} for c in reversed(changes)]})
+                                    "tag": "restored" if c.get("restored") else act.get(c["action"], c["action"])}
+                                   for c in reversed(changes)]})
 
     fnd = {f["id"]: f for f in findings}
     irows = []
@@ -97,12 +109,16 @@ def build():
         ptrs = [p for p in ptrs if p in state.page_texts()]
         first = next((x.strip("#-* ").strip() for x in d.text.splitlines() if x.strip()), "")
         irows.append([d.agent, d.label, first[:110] + ("…" if len(first) > 110 else ""),
-                      check_cell(eid, d.where, flagged, verdicts, ignored, fnd),
-                      datetime.fromtimestamp(d.path.stat().st_mtime).strftime("%d.%m"), [link(p, p) for p in ptrs] or ""])
+                      check_cell(eid, d.where, flagged, verdicts, ignored, fnd, waiting),
+                      datetime.fromtimestamp(d.path.stat().st_mtime).strftime("%d.%m"),
+                      [link(p, p) for p in verdicts.get(eid, {}).get("pages", [])] or "",
+                      [link(p, p) for p in ptrs] or ""])
     sections.append({"heading": f"Memories ({len(docs)})",
-                     "text": "Every memory file or entry the sources list. Check: the pattern scan and the audit's last verdict "
-                             "(asked again when the entry or the wiki text it was judged against changes). Wiki: the pages it points to.",
-                     "table": {"columns": ["Agent", "Memory", "Starts with", "Check", "Changed", "Wiki"], "rows": irows}})
+                     "text": "Every memory file or entry the sources list. Check: the pattern scan and the last check's verdict "
+                             "(asked again when the entry or the wiki text it was checked against changes). Checked against: "
+                             "the pages whose sections it was compared with. Points to: the wiki pages the memory names.",
+                     "table": {"columns": ["Agent", "Memory", "Starts with", "Check", "Changed", "Checked against",
+                                           "Points to"], "rows": irows}})
 
     own = {str(p.get("name")) for p in cfg.get("patterns") or []}
     sections.append({"heading": "Patterns the scan looks for", "fold": True,

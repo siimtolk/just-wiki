@@ -1083,6 +1083,7 @@ def memory_view(tok="", flash=""):
     out = [panel_html({**data, "sections": head[:1]})]
     if flash:
         out.insert(1, notice(flash))
+    out.append(memory_check_panel(data, tok))
     cards = "".join(memory_card(f, tok, "/_memory") for f in data["findings"])
     hits = "".join(f"<div class='q'><div class='qhead'><span class='tag warn'>setup fact</span> <b>{e(h['where'])}</b> "
                    f"<span class='id'>{e(', '.join(h['tokens'][:4]))}</span></div><div class='qtext'><code>{e(h['line'][:200])}"
@@ -1094,8 +1095,15 @@ def memory_view(tok="", flash=""):
                + "</section>")
     ch = next((x for x in data["sections"] if x.get("key") == "changes"), None)
     if ch:
+        def undo(i):
+            if i.get("restored"):
+                return f" <span class='id'>restored {e(str(i['restored'])[:16])}</span>"
+            if not i.get("backup"):
+                return ""
+            return (f" <form method='post' action='/_memory/restore' class='inline'><input type='hidden' name='t' value='{tok}'>"
+                    f"<input type='hidden' name='id' value='{e(i['id'])}'><button class='link'>restore</button></form>")
         items = "".join(f"<div class='q'><div class='qhead'><span class='tag ok'>{e(i['tag'])}</span> <b>{e(i['title'])}</b>"
-                        f"</div><div class='qtext'>{e(i['text'])}</div></div>" for i in ch.get("items", []))
+                        f"{undo(i)}</div><div class='qtext'>{e(i['text'])}</div></div>" for i in ch.get("items", []))
         out.append(f"<section class='panel'><h2>{e(ch['heading'])}</h2><p class='id'>{e(ch['text'])}</p>{items}</section>")
     if data["ignored"]:
         rows = "".join(
@@ -1111,6 +1119,41 @@ def memory_view(tok="", flash=""):
     rest = panel_html({"sections": head[1:]})
     out.append(rest[rest.index("</h1>") + 5:])
     return "\n".join(out)
+
+
+def memory_check_panel(data, tok):
+    """Check now: the nightly check (and the steward's fix, when on) on demand, with the last manual run's result."""
+    from .. import memory
+    st, n = memory.check_state(), next((int(t["value"]) for t in data["sections"][0].get("stats", [])
+                                        if t["label"] == "waiting for a check"), 0)
+    fixing = bool(w.cfg()["memory"].get("fix"))
+    if st.get("running"):
+        body = f"<p>A check is running, started {e(str(st.get('started', ''))[11:16])}. Reload to see its result.</p>"
+    else:
+        body = (f"<form method='post' action='/_memory/check' class='row'><input type='hidden' name='t' value='{tok}'>"
+                f"<button>Check now</button> <label><input type='checkbox' name='all' value='1'> every memory, not only "
+                f"the {n} changed</label></form>")
+        if st.get("ended"):
+            said = " ".join(st.get("said") or []) or "done"
+            body += f"<p class='id'>Last manual check {e(str(st['ended'])[:16])}{' (every memory)' if st.get('all') else ''}: {e(said[-400:])}</p>"
+    text = ("Runs tonight's check now: the changed memories against the wiki" + (", then the steward's fix for what it finds."
+            if fixing else ". Findings are only reported.") + " Every memory asks the local model about all of them "
+            "(up to 40 calls, a few minutes).")
+    return f"<section class='panel'><h2>Check</h2><p class='id'>{e(text)}</p>{body}</section>"
+
+
+def start_memory_check(every):
+    exe = shutil.which("just-wiki")
+    cmd = ([exe] if exe else [sys.executable, "-m", "just_wiki.cli"]) + ["--root", str(w.ROOT), "memory", "check"] + \
+        (["--all"] if every else [])
+    if shutil.which("systemd-run"):
+        r = subprocess.run(["systemd-run", "--user", "--collect", "--quiet",
+                            f"--unit=just-wiki-memory-check-{int(time.time())}", f"--working-directory={w.ROOT}", *cmd],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            return "Check started."
+    subprocess.Popen(cmd, cwd=w.ROOT, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "Check started."
 
 
 def rebuild_hint(st):
@@ -1397,6 +1440,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 ok, msg = brief.refresh(recount=one("recount") == "1")
             return self.redirect("/_brief?m=" + quote(msg if ok else "Not saved: " + msg))
+        if path == "/_memory/check" and w.cfg()["memory"].get("enabled"):
+            from .. import memory
+            msg = ("A check is already running." if memory.check_state().get("running")
+                   else start_memory_check(one("all") == "1"))
+            return self.redirect("/_memory?m=" + quote(msg))
+        if path == "/_memory/restore" and w.cfg()["memory"].get("enabled"):
+            from ..memory import fix as memfix
+            said = []
+            rc = memfix.restore(one("id").strip(), out=said.append)
+            return self.redirect("/_memory?m=" + quote(("Not restored: " if rc else "") + " ".join(said)))
         if path in ("/_memory/ignore", "/_memory/unignore") and w.cfg()["memory"].get("enabled"):
             from ..memory import audit
             said = []

@@ -425,4 +425,36 @@ def test_the_memory_tab_and_open_tab_show_the_stewards_fixes(mem, monkeypatch):
     fix.run(out=lambda *_: None)
     page = web.memory_view("t")
     assert "Settled by the steward (1, last 30 days)" in page and fid in page and "rewritten" in page
-    assert "memory restore" in page
+    assert "memory restore" in page and "action='/_memory/restore'" in page
+    assert memory.main(["restore", fid]) == 0
+    page = web.memory_view("t")
+    assert "restored 20" in page and "action='/_memory/restore'" not in page
+
+
+def test_check_now_asks_only_what_changed_or_everything_with_all(mem, monkeypatch):
+    llm_on(mem, monkeypatch)
+    (mem / "notes/n.md").write_text("The example service web view listens somewhere and the unit starts it with files.\n")
+    page = web.memory_view("t")
+    assert "Check now" in page and "waiting for a check" in page and "changed: checked next" in page
+    assert memory.main(["check"]) == 0
+    n = len(FakeLLM.calls)
+    st = memory.check_state()
+    assert n >= 1 and st["running"] is False and st["ended"] and any("asked" in x for x in st["said"])
+    assert memory.main(["check"]) == 0 and len(FakeLLM.calls) == n          # nothing changed: nothing asked
+    page = web.memory_view("t")
+    assert "changed: checked next" not in page and "Last manual check" in page and "topics/demo" in page
+    assert memory.main(["check", "--all"]) == 0 and len(FakeLLM.calls) > n   # every memory again
+
+
+def test_check_now_route_starts_a_check(mem, monkeypatch):
+    from test_edit import Client
+    started = []
+    monkeypatch.setattr(web, "start_memory_check", lambda every: started.append(every) or "Check started.")
+    c = Client(mem / "wiki")
+    try:
+        tok = web.form_token("pw")
+        r = c.req("/_memory/check", {"t": tok, "all": "1"})
+        assert r[0] == 303 and "Check%20started" in r[2]["Location"] and started == [True]
+        assert c.req("/_memory/check", {"t": "bad"})[0] == 403
+    finally:
+        c.close()

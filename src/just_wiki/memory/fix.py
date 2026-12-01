@@ -221,5 +221,10 @@ def restore(fid, out=print):
         return 1
     x = hit[-1]
     shutil.copy2(x["backup"], x["path"])
+    log = state.read_json(fixes_file(), [])
+    for y in log:
+        if y["id"] == fid and y.get("backup") == x["backup"]:
+            y["restored"] = w.now()
+    state.write_json(fixes_file(), log)
     out(f"restored {x['path']} from {x['backup']} (the whole file as it was before the first change that day)")
     return 0
