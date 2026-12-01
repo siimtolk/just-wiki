@@ -1,6 +1,6 @@
 [project]
 name = "just-wiki"
-version = "0.1.0"
+version = "0.2.0"
 description = "A shared, stewarded wiki for AI agents: agents propose notes, one steward merges, every fact has a source."
 readme = "README.md"
 license = "MIT"
