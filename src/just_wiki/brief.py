@@ -319,7 +319,8 @@ def stats_text(st):
         return "brief: no stats yet (run just-wiki brief)"
     capline = f"{st['tokens']} tokens (est.) of {st['max_tokens']}" if st.get("max_tokens") else \
         f"{st['chars']} characters of {st['max_chars']}"
-    lines = [f"brief: {capline}, {st['chars']} characters, written {st.get('written', '?')}",
+    lines = [f"brief: {capline}, {st['chars']} characters, checked {st.get('checked', st.get('written', '?'))}, "
+             f"last changed {st.get('changed', '?')}",
              f"uncurated it would be {st['full_tokens']} tokens; " + (
                  f"{sum(not f['kept'] for f in st['facts'])} facts dropped" if st.get("curated") else "nothing dropped")]
     for f in sorted(st.get("facts", []), key=lambda f: (f["pinned"], f["kept"], (f["uses"] or 0) + (f["lookups"] or 0))):
@@ -354,7 +355,10 @@ def run(show=False, check=False, stats=False, out=print):
             changed += 1
     state = state_file()
     state.parent.mkdir(exist_ok=True)
-    state.write_text(json.dumps({"written": w.now(), **st, "targets": [str(p) for p in t],
+    now = w.now()
+    prev = read_state()
+    changed_at = now if changed or not prev.get("changed") else prev["changed"]
+    state.write_text(json.dumps({"written": now, "checked": now, "changed": changed_at, **st, "targets": [str(p) for p in t],
                                  "sha256": hashlib.sha256(text.encode()).hexdigest()}, ensure_ascii=False) + "\n")
     size = f"{st['tokens']} tokens (est.) of {st['max_tokens']}, " if st.get("max_tokens") else ""
     dropped = sum(not f["kept"] for f in st["facts"])

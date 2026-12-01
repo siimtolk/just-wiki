@@ -106,8 +106,11 @@ def build():
 
     own = {str(p.get("name")) for p in cfg.get("patterns") or []}
     sections.append({"heading": "Patterns the scan looks for", "fold": True,
-                     "text": "A memory line holding one of these is a copy of a setup fact that can drift from the wiki. Presets "
-                             "and your own [[memory.patterns]] in wiki.toml.",
+                     "text": "A memory line holding one of these is a copy of a setup fact that can drift from the wiki. "
+                             "They are used twice: lint lists such lines under 'Holding a fact now', and "
+                             + ("the steward refuses a memory rewrite that still holds one. " if cfg.get("fix") else
+                                "a memory fix (with [memory] fix = true) refuses a rewrite that still holds one. ")
+                             + "Presets and your own [[memory.patterns]] in wiki.toml.",
                      "table": {"columns": ["Pattern", "Kind", "Source"],
                                "rows": [[n, KIND_LABEL.get(k, k), "yours" if n in own else "preset"] for n, k in pats.names()]}})
     return {"title": "Agent memory", "updated": time.strftime("%Y-%m-%d %H:%M"), "sections": sections,

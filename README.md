@@ -55,7 +55,7 @@ change; it creates nothing on GitHub. To back it up or share it, add a remote (a
 who can log in can edit pages: keep it on a trusted network or behind a proxy.
 
 Then let an agent use it: ask it to `search` for something, and to `submit_note` a fact with a source. Run
-`just-wiki steward` to merge the note, or `just-wiki units --install` for systemd user units (MCP, web, a nightly run).
+`just-wiki steward` to merge the note, or `just-wiki units --install` for systemd user units (MCP, web, the brief every minute, a nightly run).
 
 ## Connect an agent
 
@@ -228,7 +228,7 @@ regex = '\b[\w@-]+\.(?:service|timer|path)\b'
 | `memory <cmd>` | the optional memory feature (`just-wiki memory help`) |
 | `stats [days] [--json]` | who contributes what and where, how the wiki is used (the Stats tab) |
 | `questions`, `unchecked`, `usage`, `log` | open questions, unchecked pages, who used the wiki, append to the log |
-| `units [--install]` | systemd user units for MCP, web and the nightly run |
+| `units [--install]` | systemd user units for MCP, web, the brief (every minute) and the nightly run |
 
 The wiki is found by `--root DIR`, `$JUST_WIKI_ROOT`, or the nearest `wiki.toml` above the current folder.
 

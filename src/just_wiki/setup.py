@@ -228,6 +228,11 @@ UNITS = {
     "steward.service": ("[Unit]\nDescription=just-wiki nightly run (live blocks, brief, lint, steward, push) for "
                         "{root}\n[Service]\nType=oneshot\nWorkingDirectory={root}\nEnvironment=PATH={path}\n"
                         "ExecStart={exe} --root {root} nightly\n"),
+    "brief.service": ("[Unit]\nDescription=just-wiki brief for {root}: rebuild it, rewrite the copies that changed (no LLM)\n"
+                      "[Service]\nType=oneshot\nWorkingDirectory={root}\nEnvironment=PATH={path}\n"
+                      "ExecStart={exe} --root {root} brief\n"),
+    "brief.timer": ("[Unit]\nDescription=just-wiki brief every minute for {root} (cheap: it rewrites only what changed)\n"
+                    "[Timer]\nOnCalendar=*:*:30\nAccuracySec=5s\n[Install]\nWantedBy=timers.target\n"),
     "steward.timer": ("[Unit]\nDescription=just-wiki nightly run for {root}\n[Timer]\nOnCalendar=*-*-* {at}\n"
                       "Persistent=true\n[Install]\nWantedBy=timers.target\n"),
 }
@@ -253,6 +258,6 @@ def units(install=False, prefix=None, at=None):
         (d / name).write_text(text)
     subprocess.run(["systemctl", "--user", "daemon-reload"])
     print("installed: " + ", ".join(files) + f"\nstart: systemctl --user enable --now {prefix}-mcp {prefix}-web "
-          f"{prefix}-steward.timer")
+          f"{prefix}-brief.timer {prefix}-steward.timer")
     print(json.dumps(sorted(files)))
     return 0
