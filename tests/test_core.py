@@ -566,7 +566,7 @@ def test_brief_cap_set_from_the_web_ui_and_refresh(tmp_path, monkeypatch):
     assert ok and len(re.findall(r"(?m)^max_tokens = ", (root / "wiki.toml").read_text())) == 1
     assert brief.set_cap("12", "sam")[0] is False and brief.set_cap("lots", "sam")[0] is False
     ok, msg = brief.refresh(recount=True)
-    assert ok and "written to" in msg
+    assert ok and "targets" in msg
 
 
 def test_brief_lookups_can_be_left_out(tmp_path, monkeypatch):

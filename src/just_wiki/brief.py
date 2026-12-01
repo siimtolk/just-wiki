@@ -347,16 +347,19 @@ def run(show=False, check=False, stats=False, out=print):
             return 1
         out("brief ok")
         return 0
+    changed = 0
     for p, c in t.items():
         if not p.exists() or p.read_text(encoding="utf-8") != c:
             p.write_text(c, encoding="utf-8")
+            changed += 1
     state = state_file()
     state.parent.mkdir(exist_ok=True)
     state.write_text(json.dumps({"written": w.now(), **st, "targets": [str(p) for p in t],
                                  "sha256": hashlib.sha256(text.encode()).hexdigest()}, ensure_ascii=False) + "\n")
     size = f"{st['tokens']} tokens (est.) of {st['max_tokens']}, " if st.get("max_tokens") else ""
     dropped = sum(not f["kept"] for f in st["facts"])
-    out(f"brief: {size}{len(text)} characters, written to {len(t)} targets"
+    out(f"brief: {size}{len(text)} characters, "
+        + (f"rewrote {changed} of {len(t)} targets" if changed else f"unchanged in all {len(t)} targets")
         + (f"; {dropped} least-used facts left out" if dropped else ""))
     return 0
 

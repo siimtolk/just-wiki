@@ -295,3 +295,100 @@ def test_connect_memory_adds_the_source_even_though_the_template_mentions_the_pa
     import tomllib
     cfg = tomllib.loads((tmp_path / "wiki/wiki.toml").read_text())
     assert [s["path"] for s in cfg["memory"]["sources"]] == ["~/.claude/projects/*/memory"] and cfg["memory"]["enabled"] is True
+
+
+# ---- fix ([memory] fix = true: the steward run settles findings)
+
+class Answers:
+    """A fake LLM that replies in order."""
+    replies, calls = [], []
+
+    def __init__(self, c):
+        pass
+
+    def chat(self, system, user, kind="edit"):
+        Answers.calls.append(user)
+        return Answers.replies.pop(0)
+
+
+def fix_on(mem, monkeypatch, replies, finding_text, where, verdict="contradicts"):
+    toml = mem / "wiki/wiki.toml"
+    toml.write_text(toml.read_text().replace("enabled = true\npresets", "enabled = true\nfix = true\npresets")
+                    + '\n[memory.llm]\nbase_url = "http://127.0.0.1:1/v1"\nmodel = "m"\n')
+    w._cfg["root"] = None
+    state.reset()
+    import just_wiki.pipeline as pl
+    monkeypatch.setattr(pl, "LLM", Answers)
+    Answers.replies, Answers.calls = list(replies), []
+    fid = audit.entry_id(finding_text)
+    state.write_json(state.audit_file(), {"at": "x", "asked": 1, "findings": [
+        {"id": fid, "where": where, "verdict": verdict, "reason": "the page says otherwise", "pages": ["topics/demo"],
+         "entry": finding_text[:200]}]})
+    return fid
+
+
+HERMES_ENTRY = "The web view is on 192.0.2.5:8094 (restart demo-web.timer)."
+
+
+def test_fix_rewrites_one_hermes_entry_backs_up_logs_and_can_restore(mem, monkeypatch):
+    from just_wiki.memory import fix
+    fid = fix_on(mem, monkeypatch, ['{"action": "fix", "entry": "The web view: see wiki topics/demo; restart it as that page says.", "why": "value to pointer"}'],
+                 HERMES_ENTRY, "hermes MEMORY.md #2")
+    f = mem / "hermes/memories/MEMORY.md"
+    old = f.read_text()
+    assert fix.run(out=lambda *_: None) == 0
+    assert f.read_text() == "Keep replies short.\n§\nThe web view: see wiki topics/demo; restart it as that page says.\n§\nNo emojis."
+    assert "192.0.2.5" in Answers.calls[0] and "topics/demo" in Answers.calls[0]
+    assert state.read_json(state.audit_file(), {})["findings"] == []
+    assert "memory | fix hermes MEMORY.md #2: value to pointer" in w.LOG.read_text()
+    assert "fixed by the steward: 1 fix" in report.line()
+    assert memory.main(["restore", fid]) == 0 and f.read_text() == old
+
+
+def test_a_rewrite_that_keeps_a_value_or_drops_the_instruction_is_refused(mem, monkeypatch):
+    from just_wiki.memory import fix
+    fix_on(mem, monkeypatch, ['{"action": "fix", "entry": "The web view is on 192.0.2.5:8094, see wiki topics/demo.", "why": "x"}',
+                              '{"action": "fix", "entry": "See wiki topics/demo.", "why": "x"}'],
+           HERMES_ENTRY, "hermes MEMORY.md #2")
+    f = mem / "hermes/memories/MEMORY.md"
+    old = f.read_text()
+    lines = []
+    assert fix.run(out=lines.append) == 1                                  # left for a person
+    assert f.read_text() == old and len(Answers.calls) == 2
+    assert "still holds setup values (192.0.2.5:8094)" in Answers.calls[1]
+    assert any("lost the entry's instruction" in x and "restart" in x for x in lines)
+    assert len(state.read_json(state.audit_file(), {})["findings"]) == 1
+
+
+def test_wiki_wrong_sends_a_correction_note_and_ignore_clears_the_finding(mem, monkeypatch):
+    from just_wiki.memory import fix
+    fix_on(mem, monkeypatch, ['{"action": "wiki_wrong", "note": "The web view moved to 192.0.2.6:8094 on 2026-11-30."}'],
+           HERMES_ENTRY, "hermes MEMORY.md #2")
+    assert fix.run(out=lambda *_: None) == 0
+    notes = list((mem / "wiki/inbox/steward").glob("*.md"))
+    assert len(notes) == 1 and "192.0.2.6" in notes[0].read_text() and "kind: correction" in notes[0].read_text()
+    assert audit.entry_id(HERMES_ENTRY) in state.read_json(state.ignore_file(), {})
+
+
+def test_delete_only_for_a_stale_entry_and_it_removes_the_index_line(mem, monkeypatch):
+    from just_wiki.memory import fix
+    d = mem / ".claude/projects/-srv-app/memory"
+    (d / "MEMORY.md").write_text("- [index](a.md)\n- [b](b.md)\n")
+    fix_on(mem, monkeypatch, ['{"action": "delete", "why": "a past status"}'], "Prefer short answers.", "claude -srv-app/b.md",
+           verdict="stale")
+    assert fix.run(out=lambda *_: None) == 0
+    assert not (d / "b.md").exists() and "(b.md)" not in (d / "MEMORY.md").read_text()
+
+
+def test_fix_is_off_by_default_and_the_steward_run_calls_it(mem, monkeypatch):
+    from just_wiki import steward
+    from just_wiki.memory import fix
+    state.write_json(state.audit_file(), {"findings": [{"id": "x", "where": "w", "verdict": "stale", "reason": "", "pages": []}]})
+    assert fix.run(out=lambda *_: None) == 0 and steward.memory_findings() == 0
+    assert memory.main(["fix"]) == 2
+    fix_on(mem, monkeypatch, ['{"action": "ignore", "why": "fine"}'], HERMES_ENTRY, "hermes MEMORY.md #2")
+    assert steward.memory_findings() == 1
+    monkeypatch.setattr(steward, "run_agent", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no agent run")))
+    lines = []
+    assert steward.steward_once(out=lines.append) == 0                    # only memory waits: no agent is started
+    assert any("1 memory finding(s)" in x for x in lines) and steward.memory_findings() == 0

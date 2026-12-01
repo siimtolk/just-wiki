@@ -1,9 +1,11 @@
-"""Optional: find setup facts and stale claims in agents' own memory files. Report only.
+"""Optional: find setup facts and stale claims in agents' own memory files, and with [memory] fix, settle them.
 
 Agents keep private memory (Claude Code's auto-memory, Hermes' MEMORY.md, notes in a folder). Setup facts copied there (an
 address, a path, a unit name) drift away from the wiki and then beat it, because memory is loaded before the wiki is read.
-This finds such copies by pattern, and asks an LLM whether an entry contradicts the wiki or is stale. It never rewrites a
-memory: findings go to lint, the Memory tab and the morning line. Off unless [memory] enabled.
+This finds such copies by pattern, and asks an LLM whether an entry contradicts the wiki or is stale. Findings go to lint,
+the Memory tab and the morning line. With fix = true the steward run settles each audit finding itself (fix.py: the LLM
+rewrites, deletes or clears it, or sends a correction note when the wiki is the wrong side; code checks every rewrite and
+backs the file up first). Off unless [memory] enabled.
 
   [memory]
   enabled = true
@@ -11,6 +13,7 @@ memory: findings go to lint, the Memory tab and the morning line. Off unless [me
   presets = ["network", "paths"]  # network, paths, chat-ids, models; see patterns.py
   path_prefixes = ["/srv/"]       # for "paths"
   recheck_days = 14               # an unchanged entry's verdict is asked again after this many days
+  fix = true                      # the steward run settles audit findings (default false: report only)
   [[memory.sources]]
   agent = "claude"
   kind = "claude-code"            # claude-code | hermes | markdown-dir | file; path defaults to ~/.claude/projects/*/memory
@@ -24,6 +27,8 @@ memory: findings go to lint, the Memory tab and the morning line. Off unless [me
   just-wiki memory nightly              the audit (the nightly run calls this; lint does the scan)
   just-wiki memory ignore ID [why]      stop reporting an audit finding until its entry changes
   just-wiki memory unignore ID          report an ignored finding again
+  just-wiki memory fix                  settle the audit findings now (the steward run does it when fix = true)
+  just-wiki memory restore ID           put back the file a logged change backed up
   just-wiki memory report [--json]      the Memory tab as text or JSON
   just-wiki memory line                 one line for a morning report
   just-wiki memory status               settings, sources, counts
@@ -32,7 +37,7 @@ import json
 import sys
 
 from .. import store as w
-from . import audit, report, scan, state
+from . import audit, fix, report, scan, state
 
 
 def off(out=print):
@@ -62,7 +67,7 @@ def main(args):
         return 0
     if cmd == "nightly" and not state.enabled():
         return 0
-    if cmd in ("fix", "run", "restore", "facts", "candidates"):
+    if cmd in ("run", "facts", "candidates"):
         print(f"just-wiki memory {cmd}: removed; memory is report-only now (just-wiki memory help)", file=sys.stderr)
         return 0 if cmd == "run" else 2                      # `run` stays harmless for old timers
     if cmd != "status" and not c["sources"]:
@@ -78,6 +83,16 @@ def main(args):
         return 0
     if cmd == "nightly":
         return nightly()
+    if cmd == "fix":
+        if not c.get("fix"):
+            print("just-wiki memory fix: off ([memory] fix = true turns it on)", file=sys.stderr)
+            return 2
+        return 1 if fix.run() else 0
+    if cmd == "restore":
+        if not rest:
+            print("usage: just-wiki memory restore ID", file=sys.stderr)
+            return 2
+        return fix.restore(rest[0])
     if cmd == "ignore":
         if not rest:
             print("usage: just-wiki memory ignore ID [why]", file=sys.stderr)
@@ -97,7 +112,8 @@ def main(args):
             print(s)
         return 0
     if cmd == "status":
-        print(f"memory: {'on' if state.enabled() else 'off'}, report only, presets {c['presets']}, "
+        mode = "the steward fixes findings" if c.get("fix") else "report only"
+        print(f"memory: {'on' if state.enabled() else 'off'}, {mode}, presets {c['presets']}, "
               f"audit {'on' if c.get('audit', True) else 'off'} (recheck {c.get('recheck_days', 14)} days)")
         for s in scan.all_sources():
             print(f"  source {s.agent} ({s.kind}): {len(s.files())} file(s), {len(s.units())} unit(s) at {s.pattern}")

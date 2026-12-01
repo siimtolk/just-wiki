@@ -153,7 +153,15 @@ def waiting():
     unchecked = len(verify.reconcile()) if verify.settings()["enabled"] else 0
     return {"notes": len(w.inbox_notes()) - answers, "answers": answers, "other": extra_pending(),
             "questions": sum(questions.needs_steward(q) for q in questions.rows()), "stale": len(lint.stale_pages()),
-            "unchecked": unchecked, "gaps": len(stats.open_gaps())}
+            "unchecked": unchecked, "gaps": len(stats.open_gaps()), "memory": memory_findings()}
+
+
+def memory_findings():
+    """Audit findings the steward run settles itself ([memory] fix = true), else 0."""
+    from .memory import state as ms
+    if not (ms.enabled() and ms.cfg().get("fix")):
+        return 0
+    return len(ms.read_json(ms.audit_file(), {}).get("findings", []))
 
 
 def scope_arg(only):
@@ -212,7 +220,7 @@ def running():
 def describe(wait):
     return (f"{wait['notes']} note(s), {wait['answers']} answer(s), {wait['questions']} question(s) to settle, "
             f"{wait['other']} other, {wait['stale']} stale page(s), {wait.get('unchecked', 0)} unchecked page(s), "
-            f"{wait.get('gaps', 0)} search gap(s)")
+            f"{wait.get('gaps', 0)} search gap(s)" + (f", {wait['memory']} memory finding(s)" if wait.get("memory") else ""))
 
 
 def steward_once(force=False, only=None, out=print):
@@ -227,16 +235,25 @@ def steward_once(force=False, only=None, out=print):
 def _steward_once(force=False, only=None, out=print):
     wait = waiting()
     relevant = {"notes": wait["notes"] + wait["other"], "questions": wait["answers"] + wait["questions"],
-                "stale": wait["stale"], "unchecked": wait.get("unchecked", 0), "gaps": wait.get("gaps", 0)}
+                "stale": wait["stale"], "unchecked": wait.get("unchecked", 0), "gaps": wait.get("gaps", 0),
+                "memory": wait.get("memory", 0)}
     if not force and not any(v for k, v in relevant.items() if not only or k in only):
         out("nothing waiting: no inbox notes, no questions to settle, no other work, no stale pages")
         return 0
     out(f"{describe(wait)}: running the steward" + (f" (only {', '.join(only)})" if only else ""))
     c = w.cfg()["steward"]
-    if c.get("mode") == "pipeline":
-        rc = pipeline_once(wait, only, out)
-    else:
-        rc = run_agent(time.strftime("%Y-%m-%d-%H%M%S"), only)
+    rc = 0
+    if force or any(v for k, v in relevant.items() if k != "memory" and (not only or k in only)):
+        if c.get("mode") == "pipeline":
+            rc = pipeline_once(wait, only, out)
+        else:
+            rc = run_agent(time.strftime("%Y-%m-%d-%H%M%S"), only)
+    if wait.get("memory") and (not only or "memory" in only):
+        from .memory import fix as memfix
+        try:
+            memfix.run(out=out)               # the memory files are outside the wiki: nothing to commit
+        except Exception as e:  # noqa: BLE001 - a failing memory fix must not stop the run
+            out(f"memory fix failed: {e!r}")
     quiet(lint.run, fix=True)
     with git_lock():
         commit("lint (after steward)")

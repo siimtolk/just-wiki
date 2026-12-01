@@ -115,7 +115,20 @@ def line():
     if where:
         parts.append(f"memory drift: {len(where)} file(s) hold a setup fact ({', '.join(where[:3])}"
                      + (" …" if len(where) > 3 else "") + ")")
+    from . import fix
+    done = fix.since(_yesterday())
+    if done:
+        kinds = {}
+        for x in done:
+            kinds[x["action"]] = kinds.get(x["action"], 0) + 1
+        parts.append("memory fixed by the steward: " + ", ".join(f"{n} {k}" for k, n in kinds.items()) + " ("
+                     + ", ".join(x["where"] for x in done[:3]) + (" …" if len(done) > 3 else "") + ")")
     fnd = state.read_json(state.audit_file(), {}).get("findings", [])
     if fnd:
         parts.append(f"memory audit: {len(fnd)} finding(s): " + ", ".join(f"{x['id']} {x['where']} ({x['verdict']})" for x in fnd[:3]))
     return "; ".join(parts)
+
+
+def _yesterday():
+    from datetime import date, timedelta
+    return (date.today() - timedelta(days=1)).isoformat()
