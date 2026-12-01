@@ -392,3 +392,16 @@ def test_fix_is_off_by_default_and_the_steward_run_calls_it(mem, monkeypatch):
     lines = []
     assert steward.steward_once(out=lines.append) == 0                    # only memory waits: no agent is started
     assert any("1 memory finding(s)" in x for x in lines) and steward.memory_findings() == 0
+
+
+def test_the_memory_tab_and_open_tab_show_the_stewards_fixes(mem, monkeypatch):
+    from just_wiki.memory import fix
+    fid = fix_on(mem, monkeypatch, ['{"action": "fix", "entry": "The web view: see wiki topics/demo; restart it as that page says.", "why": "value to pointer"}'],
+                 HERMES_ENTRY, "hermes MEMORY.md #2")
+    page = web.memory_view("t")
+    assert "The steward settles it" in page and "settled by the steward" in page
+    assert web.open_counts()[0] == 0 and web.open_counts()[1] >= 1           # the finding waits for the steward
+    fix.run(out=lambda *_: None)
+    page = web.memory_view("t")
+    assert "Settled by the steward (1, last 30 days)" in page and fid in page and "rewritten" in page
+    assert "memory restore" in page

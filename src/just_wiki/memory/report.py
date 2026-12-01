@@ -49,13 +49,24 @@ def build():
     docs = [d for s in scan.all_sources() for d in s.documents()]
     flagged = {h["where"] for h in hits}
     cfg = state.cfg()
+    from . import fix
+    fixing = bool(cfg.get("fix"))
+    changes = fix.since(_days_ago(30)) if fixing or state.read_json(fix.fixes_file(), []) else []
     sections = [{"heading": "Overview", "stats": [
         tile("holding a fact now", len(flagged), "memories with a copied setup fact", "warn" if flagged else "ok"),
         tile("audit findings", len(findings), "contradicts or outdated by the wiki", "warn" if findings else "ok"),
-        tile("ignored", len(ignored), "findings someone chose to leave"),
+        tile("ignored", len(ignored), "findings the steward or someone chose to leave"),
+        *([tile("settled by the steward", len(changes), "last 30 days: fixed, deleted, ignored or sent to the wiki")]
+          if fixing else []),
         tile("memories watched", len(docs), f"{len(cfg['sources'])} source(s); last audit {audit.get('at', 'never')}")],
-        "text": "Memory should hold how to work with you, never setup facts. This only reports: fix a memory by editing "
-                "its file; nothing here rewrites one."}]
+        "text": ("Memory should hold how to work with you, never setup facts. Each night the local model compares every "
+                 "memory with the wiki pages that share its words. The steward run then settles each finding itself: it "
+                 "rewrites the entry to name the wiki page instead of the value, deletes a stale one, ignores a false "
+                 "alarm, or sends a correction note when the wiki is the wrong side. Code refuses a rewrite that keeps a "
+                 "setup value, names no wiki page or loses the entry's instruction; every change backs up the file "
+                 "first, and `just-wiki memory restore <id>` puts it back.") if fixing else
+                "Memory should hold how to work with you, never setup facts. This only reports: fix a memory by editing "
+                "its file; nothing here rewrites one ([memory] fix = true lets the steward run settle findings)."}]
     old = state.removed_keys()
     if old:
         sections[0]["text"] += f" wiki.toml still sets {', '.join(old)}: removed settings that do nothing now (delete them)."
@@ -64,8 +75,19 @@ def build():
                      **({"items": [{"title": h["where"], "text": f"{', '.join(t.text for t in h['tokens'][:4])}: {h['line'][:160]}",
                                     "tag": "drift"} for h in hits]} if hits else {"text": "None."})})
     sections.append({"key": "audit", "heading": "Memory audit findings",
-                     "text": "None." if not findings else "`just-wiki memory ignore <id>` silences one.",
+                     "text": "None." if not findings else ("The next steward run settles these; one it can't fix safely "
+                                                           "stays here. " if fixing else "")
+                                                          + "`just-wiki memory ignore <id>` silences one.",
                      "items": [{"title": f"{f['id']} · {f['where']}", "text": f["reason"], "tag": f["verdict"]} for f in findings]})
+
+    if fixing or changes:
+        act = {"fix": "rewritten", "delete": "deleted", "ignore": "audit was wrong", "wiki_wrong": "wiki corrected"}
+        sections.append({"key": "changes", "heading": f"Settled by the steward ({len(changes)}, last 30 days)",
+                         "text": "None yet." if not changes else "Newest first. Undo a change: `just-wiki memory restore <id>`.",
+                         "items": [{"title": f"{c['at'][:16]} · {c['id']} · {c['where']}",
+                                    "text": c.get("why", "") + (f" — before: {c['old'][:140]} → after: {c['new'][:140]}"
+                                                                if c.get("new") else ""),
+                                    "tag": act.get(c["action"], c["action"])} for c in reversed(changes)]})
 
     fnd = {f["id"]: f for f in findings}
     irows = []
@@ -127,6 +149,11 @@ def line():
     if fnd:
         parts.append(f"memory audit: {len(fnd)} finding(s): " + ", ".join(f"{x['id']} {x['where']} ({x['verdict']})" for x in fnd[:3]))
     return "; ".join(parts)
+
+
+def _days_ago(n):
+    from datetime import date, timedelta
+    return (date.today() - timedelta(days=n)).isoformat()
 
 
 def _yesterday():

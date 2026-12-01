@@ -408,8 +408,9 @@ def ago(d):
 def open_counts():
     """(waiting for the owner, waiting for the steward) for the tab badge."""
     rows, ans = questions.rows(), questions.answers()
-    mine = sum(1 for q in rows if q["kind"] == "mine" and q["id"] not in ans) + len(memory_findings())
-    stew = sum(1 for q in rows if q["id"] in ans or questions.needs_steward(q))
+    mem = len(memory_findings())
+    mine = sum(1 for q in rows if q["kind"] == "mine" and q["id"] not in ans) + (0 if memory_fixing() else mem)
+    stew = sum(1 for q in rows if q["id"] in ans or questions.needs_steward(q)) + (mem if memory_fixing() else 0)
     return mine, stew
 
 
@@ -537,10 +538,11 @@ def open_view(pages, query, tok, flash=""):
     head = {"you": "Waiting for you", "steward": "The steward settles these on its next run",
             "later": "Later: reminders not due yet, questions the steward checked this week"}
     mem = memory_findings()
+    mk = "steward" if memory_fixing() else "you"           # with [memory] fix the steward run settles the findings
     for k in ("you", "steward", "later"):
-        if groups[k] or k == "you":
-            extra = "".join(memory_card(f, tok, "/_open") for f in mem) if k == "you" else ""
-            out.append(f"<h2>{head[k]} <span class='count'>{len(groups[k]) + (len(mem) if k == 'you' else 0)}</span></h2>")
+        if groups[k] or k == "you" or (k == mk and mem):
+            extra = "".join(memory_card(f, tok, "/_open") for f in mem) if k == mk else ""
+            out.append(f"<h2>{head[k]} <span class='count'>{len(groups[k]) + (len(mem) if k == mk else 0)}</span></h2>")
             out.append("".join(question_card(q, ans, pages, tok) for q in groups[k]) + extra
                        or "<p class='id'>Nothing waits for you. 🎉</p>")
     out.append(gaps_section(tok))
@@ -1036,6 +1038,11 @@ def stats_view(q):
     return nav + panel_html(stats.build(days))
 
 
+def memory_fixing():
+    """[memory] fix = true: the steward run settles findings, so they wait for the steward, not the owner."""
+    return bool(w.cfg()["memory"].get("enabled") and w.cfg()["memory"].get("fix"))
+
+
 def memory_findings():
     """The memory audit's current findings ([] when [memory] is off)."""
     if not w.cfg()["memory"].get("enabled"):
@@ -1045,16 +1052,21 @@ def memory_findings():
 
 
 def memory_card(f, tok, back):
-    """One audit finding with what the wiki says and the Ignore button. Fixing is editing the memory file: never done here."""
+    """One audit finding with what the wiki says and the Ignore button. With [memory] fix the steward run settles it."""
     pages = "".join(f" <a href='{url(p)}'>{e(p)}</a>" for p in f.get("pages", []))
     return (f"<div class='q mine' id='mem-{e(f['id'])}'><div class='qhead'><span class='tag bad'>memory {e(f['verdict'])}</span> "
             f"<b>{e(f['where'])}</b> <span class='id'>{e(f['id'])}</span></div>"
             f"<div class='qsum'><div><span class='lbl'>Entry</span> {e(f.get('entry', ''))}</div>"
             f"<div><span class='lbl'>Why</span> {e(f['reason'])}</div>"
             + (f"<div><span class='lbl'>Wiki</span>{pages}</div>" if pages else "") + "</div>"
-            "<details class='actions'><summary>Fix or ignore…</summary>"
-            "<p class='id'>To fix it, edit the memory so it agrees with the wiki (or points to the page): the finding goes "
-            "away at the next audit. If the memory is right, ignore the finding; it comes back only when the entry changes.</p>"
+            + ("<details class='actions'><summary>The steward settles it…</summary>"
+               "<p class='id'>The next steward run fixes the entry, deletes it if stale, ignores a false alarm, or sends a "
+               "correction note when the wiki is wrong; if it can't fix it safely, the finding stays here. To decide "
+               "yourself first: if the memory is right, ignore the finding.</p>" if memory_fixing() else
+               "<details class='actions'><summary>Fix or ignore…</summary>"
+               "<p class='id'>To fix it, edit the memory so it agrees with the wiki (or points to the page): the finding goes "
+               "away at the next audit. If the memory is right, ignore the finding; it comes back only when the entry changes.</p>")
+            +
             f"<form method='post' action='/_memory/ignore' class='row'><input type='hidden' name='t' value='{tok}'>"
             f"<input type='hidden' name='id' value='{e(f['id'])}'><input type='hidden' name='back' value='{e(back)}'>"
             "<input name='why' placeholder='Why it is right (optional)'><button class='alt'>It is right: ignore</button></form>"
@@ -1078,6 +1090,11 @@ def memory_view(tok="", flash=""):
                + (cards + hits if n else "<p class='id'>No memory contradicts the wiki or holds a setup fact.</p>")
                + ("<p class='id'>A setup fact goes away when the memory names the wiki page instead of the value.</p>" if hits else "")
                + "</section>")
+    ch = next((x for x in data["sections"] if x.get("key") == "changes"), None)
+    if ch:
+        items = "".join(f"<div class='q'><div class='qhead'><span class='tag ok'>{e(i['tag'])}</span> <b>{e(i['title'])}</b>"
+                        f"</div><div class='qtext'>{e(i['text'])}</div></div>" for i in ch.get("items", []))
+        out.append(f"<section class='panel'><h2>{e(ch['heading'])}</h2><p class='id'>{e(ch['text'])}</p>{items}</section>")
     if data["ignored"]:
         rows = "".join(
             f"<tr><td class='nowrap'>{e(k)}</td><td>{e(str(v.get('where', '')))}</td><td>{e(str(v.get('verdict', '')))}</td>"
